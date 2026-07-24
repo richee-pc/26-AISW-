@@ -315,11 +315,15 @@ def _post_apps_script(url: str, payload: dict[str, Any]) -> Any:
     return resp
 
 
-def append_via_webhook(rows: list[list[Any]]) -> tuple[bool, str]:
-    """Apps Script 웹 앱 URL로 행을 전송합니다. (초간단 방식)"""
+def append_via_webhook(rows: list[list[Any]]) -> tuple[bool, str, str | None]:
+    """Apps Script 웹 앱 URL로 행을 전송합니다. (초간단 방식)
+
+    Returns:
+        (성공여부, 메시지, 시트URL 또는 None)
+    """
     url = _get_webhook_url()
     if not url:
-        return False, "웹훅 URL이 없습니다."
+        return False, "웹훅 URL이 없습니다.", None
 
     payload = {"headers": SHEET_HEADERS, "rows": rows}
     try:
@@ -336,44 +340,64 @@ def append_via_webhook(rows: list[list[Any]]) -> tuple[bool, str]:
                 "Apps Script에서 '배포 → 새 배포 → 웹 앱'으로 다시 배포하고, "
                 "액세스 권한을 '모든 사용자'로 설정한 뒤 URL이 /exec 로 끝나는지 확인해 주세요. "
                 f"(HTTP {resp.status_code})",
+                None,
             )
 
         if resp.status_code >= 400:
-            return False, f"웹훅 응답 오류 ({resp.status_code}): {text[:200]}"
+            return False, f"웹훅 응답 오류 ({resp.status_code}): {text[:200]}", None
 
         try:
             data = resp.json()
             if data.get("ok") is False:
-                return False, f"시트 저장 실패: {data.get('error', data)}"
+                return False, f"시트 저장 실패: {data.get('error', data)}", None
             count = data.get("count", len(rows))
-            return True, f"Google Sheets에 {count}건이 저장되었습니다."
+            sheet_url = data.get("sheetUrl") or data.get("spreadsheetUrl")
+            sheet_name = data.get("spreadsheetName") or ""
+            tab = data.get("sheetName") or "관찰기록"
+            if sheet_url:
+                msg = (
+                    f"Google Sheets에 {count}건 저장됨 "
+                    f"({sheet_name} / {tab} 탭)"
+                )
+            else:
+                msg = (
+                    f"Google Sheets에 {count}건이 저장되었습니다. "
+                    f"(시트 하단의 '{tab}' 탭을 확인해 주세요)"
+                )
+            return True, msg, sheet_url
         except Exception:
             if '"ok"' in text or "ok" in text.lower() or resp.status_code in (200, 201):
-                return True, f"Google Sheets에 {len(rows)}건이 저장되었습니다."
+                return (
+                    True,
+                    f"Google Sheets에 {len(rows)}건이 저장되었습니다. "
+                    "(시트 하단 '관찰기록' 탭을 확인해 주세요)",
+                    None,
+                )
             return (
                 False,
                 "웹훅 응답을 해석하지 못했습니다. Apps Script 배포 권한"
                 "(모든 사용자)과 URL을 다시 확인해 주세요. "
                 f"응답 일부: {text[:120]}",
+                None,
             )
     except Exception as exc:
-        return False, f"웹훅 전송 오류: {exc}"
+        return False, f"웹훅 전송 오류: {exc}", None
 
 
-def append_via_service_account(rows: list[list[Any]]) -> tuple[bool, str]:
+def append_via_service_account(rows: list[list[Any]]) -> tuple[bool, str, str | None]:
     """서비스 계정(gspread)으로 행을 추가합니다. (고급 방식)"""
     sheet_id, worksheet_name = _get_spreadsheet_config()
 
     if not sheet_id:
-        return False, "google_sheet_id 가 없습니다."
+        return False, "google_sheet_id 가 없습니다.", None
 
     try:
         client = get_gspread_client()
     except RuntimeError as exc:
-        return False, str(exc)
+        return False, str(exc), None
 
     if client is None:
-        return False, "서비스 계정 인증 정보가 없습니다."
+        return False, "서비스 계정 인증 정보가 없습니다.", None
 
     try:
         spreadsheet = client.open_by_key(sheet_id)
@@ -388,12 +412,17 @@ def append_via_service_account(rows: list[list[Any]]) -> tuple[bool, str]:
 
         ensure_header_row(worksheet)
         worksheet.append_rows(rows, value_input_option="USER_ENTERED")
-        return True, f"'{worksheet_name}' 시트에 {len(rows)}건이 저장되었습니다."
+        sheet_url = f"https://docs.google.com/spreadsheets/d/{sheet_id}/edit#gid={worksheet.id}"
+        return (
+            True,
+            f"'{worksheet_name}' 시트에 {len(rows)}건이 저장되었습니다.",
+            sheet_url,
+        )
     except Exception as exc:
-        return False, f"시트 저장 중 오류: {exc}"
+        return False, f"시트 저장 중 오류: {exc}", None
 
 
-def append_records_to_sheet(rows: list[list[Any]]) -> tuple[bool, str]:
+def append_records_to_sheet(rows: list[list[Any]]) -> tuple[bool, str, str | None]:
     """
     Google Sheets에 행을 추가합니다.
     우선순위: ① Apps Script 웹훅(초간단) → ② 서비스 계정(고급)
@@ -411,6 +440,7 @@ def append_records_to_sheet(rows: list[list[Any]]) -> tuple[bool, str]:
         "가장 쉬운 방법: 본인 시트에 Apps Script(google_apps_script/Code.gs)를 "
         "붙여 배포한 뒤, .streamlit/secrets.toml 에 "
         'google_sheets_webhook_url = "웹앱URL" 한 줄만 넣으세요.',
+        None,
     )
 
 # ---------------------------------------------------------------------------
