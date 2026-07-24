@@ -1,54 +1,56 @@
 """
-제6회 창의융합 AI·SW 캠프 — 진로 세특 관찰 기록 Streamlit 앱
+제6회 창의융합 AI·SW 캠프 — 진로 세특 관찰 기록 (선생님용)
 
 기능 요약
 ---------
-1. 로그인 없이 링크로 접속해 학생별 관찰 기록을 입력
-2. '저장' 시 Google Sheets에 행 단위로 실시간 누적 저장 (gspread)
-3. 기존 htmls/index.html 화면을 Streamlit에서 바로 열어볼 수 있음
+1. 로그인 없이 링크로 접속해 관찰 기록만 입력 (다른 관리 탭 없음)
+2. 지정된 선생님 명단에서 본인 선택
+3. 개별 학생 또는 팀 전체로 기록 가능
+   - 팀 기록 시: 팀원별 맡은 역할 / 기여한 점 / 활동 내용 입력
+4. '저장' 시 Google Sheets에 행 단위로 실시간 누적 저장
 
 실행 방법
 ---------
     pip install -r requirements.txt
     streamlit run app.py
 
-인증 설정은 README.md 또는 .streamlit/secrets.toml.example 을 참고하세요.
+Google Sheets 연동은 README.md / .streamlit/secrets.toml.example 을 참고하세요.
 """
 
 from __future__ import annotations
 
 import json
 from datetime import datetime
-from pathlib import Path
 from typing import Any
 
 import streamlit as st
-import streamlit.components.v1 as components
 
 # ---------------------------------------------------------------------------
-# 페이지 기본 설정 (모바일·PC 반응형)
+# 페이지 기본 설정 (선생님 공유용 · 입력 화면만)
 # ---------------------------------------------------------------------------
 st.set_page_config(
     page_title="캠프 세특 관찰 기록",
     page_icon="📝",
-    layout="wide",
-    initial_sidebar_state="expanded",
+    layout="centered",
+    initial_sidebar_state="collapsed",
 )
 
 # ---------------------------------------------------------------------------
-# 상수 / 학생 명단 (htmls/index.html 과 동일)
+# 상수
 # ---------------------------------------------------------------------------
-BASE_DIR = Path(__file__).resolve().parent
-HTML_PATH = BASE_DIR / "htmls" / "index.html"
-
-# Google Sheets 헤더 (첫 행). 시트에 없으면 자동으로 추가합니다.
+# Google Sheets 헤더 (첫 행). 시트에 없으면 자동 추가 + 서식 적용
 SHEET_HEADERS = [
     "기록시각",
+    "기록유형",
     "교강사",
+    "팀명",
     "학년",
     "반",
     "번호",
     "이름",
+    "맡은역할",
+    "기여한점",
+    "활동내용",
     "활동주제",
     "핵심역량",
     "주제이해도",
@@ -59,7 +61,6 @@ SHEET_HEADERS = [
     "기타의견",
 ]
 
-# 핵심 역량 체크박스 항목
 COMPETENCY_OPTIONS = [
     "창의성",
     "협업 능력",
@@ -69,7 +70,21 @@ COMPETENCY_OPTIONS = [
     "기술 이해",
 ]
 
-# 캠프 참여 학생 명단 (학년, 반, 번호, 이름)
+# 입력 가능한 선생님 명단 (공유 링크용)
+TEACHERS = [
+    "주지석",
+    "구정화",
+    "김용득",
+    "강효주",
+    "이가현",
+    "장재원",
+    "재갈은지",
+    "정시우",
+    "서예준",
+    "채영우",
+]
+
+# 캠프 참여 학생 명단
 STUDENTS: list[dict[str, Any]] = [
     {"grade": 2, "class": 7, "num": 7, "name": "김민재"},
     {"grade": 2, "class": 7, "num": 10, "name": "문지우"},
@@ -91,59 +106,44 @@ STUDENTS: list[dict[str, Any]] = [
 
 
 # ---------------------------------------------------------------------------
-# Google Sheets 연동 유틸
+# Google Sheets 연동
 # ---------------------------------------------------------------------------
 def _load_service_account_info() -> dict[str, Any] | None:
-    """
-    서비스 계정 JSON을 다음 우선순위로 불러옵니다.
-    1) st.secrets["gcp_service_account"]  (Streamlit Cloud / secrets.toml)
-    2) credentials.json 파일 (로컬 개발용)
-    """
-    # 1) Streamlit secrets
+    """서비스 계정 JSON을 secrets 또는 로컬 파일에서 불러옵니다."""
     try:
         if "gcp_service_account" in st.secrets:
-            # secrets.toml 의 [gcp_service_account] 섹션 → dict 변환
             return dict(st.secrets["gcp_service_account"])
     except Exception:
-        # secrets 미설정 시 조용히 다음 방법으로 진행
         pass
 
-    # 2) 로컬 credentials.json
-    for candidate in (
-        BASE_DIR / "credentials.json",
-        BASE_DIR / "service_account.json",
-    ):
+    from pathlib import Path
+
+    base = Path(__file__).resolve().parent
+    for candidate in (base / "credentials.json", base / "service_account.json"):
         if candidate.exists():
             try:
                 with candidate.open("r", encoding="utf-8") as f:
                     return json.load(f)
             except (OSError, json.JSONDecodeError) as exc:
                 st.warning(f"인증 파일 읽기 실패 ({candidate.name}): {exc}")
-
     return None
 
 
 def _get_spreadsheet_config() -> tuple[str | None, str]:
-    """시트 URL/ID 와 워크시트 이름을 secrets 또는 기본값에서 가져옵니다."""
+    """시트 ID와 워크시트 이름."""
     sheet_id = None
     worksheet_name = "관찰기록"
-
     try:
         sheet_id = st.secrets.get("google_sheet_id") or st.secrets.get("GOOGLE_SHEET_ID")
         worksheet_name = st.secrets.get("worksheet_name", worksheet_name)
     except Exception:
         pass
-
     return sheet_id, worksheet_name
 
 
 @st.cache_resource(show_spinner=False)
 def get_gspread_client():
-    """
-    gspread 클라이언트를 한 번만 생성해 캐시합니다.
-    google-auth 의 Service Account Credentials 를 사용합니다.
-    (구형 oauth2client.ServiceAccountCredentials 와 동일한 역할)
-    """
+    """gspread 클라이언트를 캐시해 재사용합니다."""
     import gspread
     from google.oauth2.service_account import Credentials
 
@@ -155,17 +155,88 @@ def get_gspread_client():
         "https://www.googleapis.com/auth/spreadsheets",
         "https://www.googleapis.com/auth/drive",
     ]
-
     try:
         credentials = Credentials.from_service_account_info(info, scopes=scopes)
         return gspread.authorize(credentials)
     except Exception as exc:
-        # 캐시되지 않도록 예외를 올려 호출측에서 처리
         raise RuntimeError(f"Google 인증 실패: {exc}") from exc
 
 
+def _beautify_header(worksheet) -> None:
+    """헤더 행을 보기 좋게 서식 지정 (고정·굵게·배경색)."""
+    try:
+        spreadsheet = worksheet.spreadsheet
+        sheet_id = worksheet.id
+
+        requests = [
+            # 1행 고정
+            {
+                "updateSheetProperties": {
+                    "properties": {
+                        "sheetId": sheet_id,
+                        "gridProperties": {"frozenRowCount": 1},
+                    },
+                    "fields": "gridProperties.frozenRowCount",
+                }
+            },
+            # 헤더 굵게 + 배경 + 가운데 정렬
+            {
+                "repeatCell": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "startRowIndex": 0,
+                        "endRowIndex": 1,
+                        "startColumnIndex": 0,
+                        "endColumnIndex": len(SHEET_HEADERS),
+                    },
+                    "cell": {
+                        "userEnteredFormat": {
+                            "backgroundColor": {"red": 0.06, "green": 0.46, "blue": 0.43},
+                            "horizontalAlignment": "CENTER",
+                            "textFormat": {
+                                "foregroundColor": {"red": 1, "green": 1, "blue": 1},
+                                "bold": True,
+                                "fontSize": 10,
+                            },
+                        }
+                    },
+                    "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)",
+                }
+            },
+            # 열 너비 자동에 가깝게 (관찰사실 등 넓게)
+            {
+                "updateDimensionProperties": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "dimension": "COLUMNS",
+                        "startIndex": 16,  # 관찰사실
+                        "endIndex": 17,
+                    },
+                    "properties": {"pixelSize": 280},
+                    "fields": "pixelSize",
+                }
+            },
+            {
+                "updateDimensionProperties": {
+                    "range": {
+                        "sheetId": sheet_id,
+                        "dimension": "COLUMNS",
+                        "startIndex": 9,
+                        "endIndex": 11,  # 기여한점, 활동내용
+                    },
+                    "properties": {"pixelSize": 200},
+                    "fields": "pixelSize",
+                }
+            },
+        ]
+        spreadsheet.batch_update({"requests": requests})
+    except Exception:
+        # 서식 실패해도 데이터 저장은 계속 진행
+        pass
+
+
 def ensure_header_row(worksheet) -> None:
-    """워크시트 첫 행이 비어 있으면 헤더를 기록합니다."""
+    """첫 행이 비어 있거나 헤더가 다르면 헤더를 맞춥니다."""
     try:
         existing = worksheet.row_values(1)
     except Exception:
@@ -173,20 +244,22 @@ def ensure_header_row(worksheet) -> None:
 
     if not existing:
         worksheet.append_row(SHEET_HEADERS, value_input_option="USER_ENTERED")
+        _beautify_header(worksheet)
+    elif existing[: len(SHEET_HEADERS)] != SHEET_HEADERS:
+        # 헤더가 다르면 1행을 덮어씀 (데이터는 2행부터 유지)
+        worksheet.update("A1", [SHEET_HEADERS], value_input_option="USER_ENTERED")
+        _beautify_header(worksheet)
 
 
-def append_record_to_sheet(row: list[Any]) -> tuple[bool, str]:
-    """
-    Google Sheets 에 관찰 기록 1행을 추가합니다.
-    성공 시 (True, 메시지), 실패 시 (False, 오류메시지) 반환.
-    """
+def append_records_to_sheet(rows: list[list[Any]]) -> tuple[bool, str]:
+    """여러 행을 Google Sheets에 한 번에 추가합니다."""
     sheet_id, worksheet_name = _get_spreadsheet_config()
 
     if not sheet_id:
         return (
             False,
-            "Google Sheet ID 가 설정되지 않았습니다. "
-            ".streamlit/secrets.toml 에 google_sheet_id 를 넣어 주세요.",
+            "Google Sheet ID가 설정되지 않았습니다. "
+            "운영자가 .streamlit/secrets.toml 에 google_sheet_id 를 설정해야 합니다.",
         )
 
     try:
@@ -197,8 +270,7 @@ def append_record_to_sheet(row: list[Any]) -> tuple[bool, str]:
     if client is None:
         return (
             False,
-            "서비스 계정 인증 정보가 없습니다. "
-            "credentials.json 또는 secrets.toml 의 [gcp_service_account] 를 확인하세요.",
+            "서비스 계정 인증 정보가 없습니다. 운영자에게 문의해 주세요.",
         )
 
     try:
@@ -206,16 +278,16 @@ def append_record_to_sheet(row: list[Any]) -> tuple[bool, str]:
         try:
             worksheet = spreadsheet.worksheet(worksheet_name)
         except Exception:
-            # 지정 워크시트가 없으면 생성
             worksheet = spreadsheet.add_worksheet(
-                title=worksheet_name, rows=1000, cols=len(SHEET_HEADERS)
+                title=worksheet_name,
+                rows=2000,
+                cols=len(SHEET_HEADERS),
             )
 
         ensure_header_row(worksheet)
-        worksheet.append_row(row, value_input_option="USER_ENTERED")
-        return True, f"'{worksheet_name}' 시트에 기록이 저장되었습니다."
+        worksheet.append_rows(rows, value_input_option="USER_ENTERED")
+        return True, f"'{worksheet_name}' 시트에 {len(rows)}건이 저장되었습니다."
     except Exception as exc:
-        # 네트워크 오류, 권한 부족, 잘못된 시트 ID 등
         return False, f"시트 저장 중 오류: {exc}"
 
 
@@ -223,40 +295,54 @@ def append_record_to_sheet(row: list[Any]) -> tuple[bool, str]:
 # UI 헬퍼
 # ---------------------------------------------------------------------------
 def student_label(s: dict[str, Any]) -> str:
-    """선택 박스에 표시할 학생 라벨."""
     return f"{s['grade']}학년 {s['class']}반 {s['num']:02d}번 {s['name']}"
 
 
+def student_key(s: dict[str, Any]) -> str:
+    """위젯 key용 고유 문자열."""
+    return f"{s['grade']}_{s['class']}_{s['num']}_{s['name']}"
+
+
 def apply_custom_css() -> None:
-    """현장 입력에 맞춘 간단·가독성 CSS."""
     st.markdown(
         """
         <style>
+        /* 사이드바·메뉴 숨김 (선생님 공유용 단일 화면) */
+        [data-testid="stSidebar"] { display: none !important; }
+        [data-testid="stSidebarCollapsedControl"] { display: none !important; }
+
         .main-title {
-            font-size: 1.6rem;
+            font-size: 1.55rem;
             font-weight: 700;
             color: #0F766E;
-            margin-bottom: 0.25rem;
+            margin-bottom: 0.2rem;
         }
         .sub-caption {
             color: #64748B;
-            font-size: 0.95rem;
-            margin-bottom: 1.2rem;
+            font-size: 0.92rem;
+            margin-bottom: 1rem;
         }
         .guide-box {
             background: linear-gradient(135deg, #F0FDFA 0%, #F8FAFC 100%);
             border-left: 4px solid #0F766E;
             padding: 0.85rem 1rem;
             border-radius: 0.5rem;
-            font-size: 0.88rem;
+            font-size: 0.86rem;
             color: #334155;
             margin-bottom: 0.75rem;
+        }
+        .team-card {
+            background: #F8FAFC;
+            border: 1px solid #E2E8F0;
+            border-radius: 0.75rem;
+            padding: 0.75rem 1rem;
+            margin-bottom: 0.5rem;
         }
         div[data-testid="stForm"] {
             background: #FDFCF9;
             border: 1px solid #E2E8F0;
             border-radius: 1rem;
-            padding: 1rem 1.25rem 0.5rem;
+            padding: 1rem 1.1rem 0.4rem;
         }
         </style>
         """,
@@ -264,62 +350,130 @@ def apply_custom_css() -> None:
     )
 
 
+def build_row(
+    *,
+    now: str,
+    record_type: str,
+    teacher: str,
+    team_name: str,
+    student: dict[str, Any] | None,
+    role: str = "",
+    contribution: str = "",
+    member_activity: str = "",
+    activity_topic: str = "",
+    competencies: list[str] | None = None,
+    understanding: Any = "",
+    problem_solving: str = "",
+    attitude: str = "",
+    observation: str = "",
+    career: str = "",
+    etc: str = "",
+) -> list[Any]:
+    """시트에 넣을 1행을 만듭니다."""
+    if student:
+        grade, klass, num, name = (
+            student["grade"],
+            student["class"],
+            student["num"],
+            student["name"],
+        )
+    else:
+        grade = klass = num = ""
+        name = "(팀 공통)"
+
+    return [
+        now,
+        record_type,
+        teacher,
+        team_name,
+        grade,
+        klass,
+        num,
+        name,
+        role,
+        contribution,
+        member_activity,
+        activity_topic,
+        " | ".join(competencies or []),
+        understanding if understanding else "",
+        problem_solving,
+        attitude,
+        observation,
+        career,
+        etc,
+    ]
+
+
 def render_observation_form() -> None:
-    """관찰 기록 입력 폼 (Google Sheets 저장)."""
+    """선생님용 관찰 기록 입력 (유일한 화면)."""
     st.markdown(
-        '<div class="main-title">진로 세특 관찰 기록 입력</div>',
+        '<div class="main-title">진로 세특 관찰 기록</div>',
         unsafe_allow_html=True,
     )
     st.markdown(
         '<p class="sub-caption">'
-        "제6회 창의융합 AI·SW 캠프 · 로그인 없이 바로 입력 · 저장 시 Google Sheets에 실시간 취합"
+        "제6회 창의융합 AI·SW 캠프 · 저장하면 Google Sheets에 자동 취합됩니다"
         "</p>",
         unsafe_allow_html=True,
     )
 
-    # 반 필터로 선택 속도 향상
-    classes = sorted({s["class"] for s in STUDENTS})
-    filter_col, _ = st.columns([1, 2])
-    with filter_col:
-        selected_class = st.selectbox(
-            "반 필터",
-            options=["전체"] + [f"{c}반" for c in classes],
-            index=0,
-        )
+    # ---- 기록 유형 / 대상 선택 (폼 밖: 선택에 따라 입력칸이 바뀜) ----
+    record_mode = st.radio(
+        "기록 유형",
+        options=["개별 학생", "팀 전체"],
+        horizontal=True,
+        help="학생을 잘 모를 때는 '팀 전체'로 남기고, 팀원별 역할·기여를 적어 주세요.",
+    )
 
+    classes = sorted({s["class"] for s in STUDENTS})
+    selected_class = st.selectbox(
+        "반 필터",
+        options=["전체"] + [f"{c}반" for c in classes],
+        index=0,
+    )
     if selected_class == "전체":
         filtered = STUDENTS
     else:
         class_num = int(selected_class.replace("반", ""))
         filtered = [s for s in STUDENTS if s["class"] == class_num]
 
+    selected_students: list[dict[str, Any]] = []
+    single_student: dict[str, Any] | None = None
+
+    if record_mode == "개별 학생":
+        labels = [student_label(s) for s in filtered]
+        choice = st.selectbox("대상 학생 *", options=labels)
+        single_student = next(s for s in filtered if student_label(s) == choice)
+    else:
+        labels = [student_label(s) for s in filtered]
+        chosen = st.multiselect(
+            "팀원 선택 * (여러 명)",
+            options=labels,
+            help="함께 활동한 학생을 모두 선택하세요.",
+        )
+        selected_students = [s for s in filtered if student_label(s) in chosen]
+        if not selected_students:
+            st.info("팀원을 한 명 이상 선택하면, 아래에서 역할·기여를 작성할 수 있습니다.")
+
     with st.form("observation_form", clear_on_submit=True):
-        st.subheader("1. 입력 교강사 정보")
-        instructor = st.text_input(
-            "이름 또는 소속 *",
-            placeholder="예: 김멘토 / OO대학교 / 외부강사 이OO",
-            help="기록을 남기는 강사·멘토의 이름 또는 소속을 적어 주세요.",
+        st.subheader("1. 선생님")
+        teacher = st.selectbox(
+            "성함 *",
+            options=["(선택)"] + TEACHERS,
+            index=0,
+            help="본인 성함을 선택해 주세요.",
         )
 
-        st.subheader("2. 대상 학생")
-        student_labels = [student_label(s) for s in filtered]
-        student_choice = st.selectbox(
-            "학년 / 반 / 번호 / 이름 *",
-            options=student_labels,
-            help="관찰 대상 학생을 선택하세요.",
-        )
-
-        st.subheader("3. 주요 활동 내용 및 주제")
-        activity = st.text_input(
-            "활동·과제·프로젝트 *",
+        st.subheader("2. 활동 주제")
+        activity_topic = st.text_input(
+            "주요 활동 내용 및 주제 *",
             placeholder="예: AI 이미지 분류 프로젝트, 팀별 챗봇 프로토타입 제작",
         )
 
-        st.subheader("4. 핵심 역량 평가")
+        st.subheader("3. 핵심 역량")
         competencies = st.multiselect(
             "두드러진 역량 (복수 선택)",
             options=COMPETENCY_OPTIONS,
-            default=[],
         )
         c1, c2, c3 = st.columns(3)
         with c1:
@@ -336,44 +490,117 @@ def render_observation_form() -> None:
                 }[v],
             )
         with c2:
-            problem_solving = st.selectbox(
-                "문제 해결 역량",
-                options=["-", "상", "중", "하"],
-            )
+            problem_solving = st.selectbox("문제 해결 역량", ["-", "상", "중", "하"])
         with c3:
-            attitude = st.selectbox(
-                "협업 및 태도",
-                options=["-", "상", "중", "하"],
+            attitude = st.selectbox("협업 및 태도", ["-", "상", "중", "하"])
+
+        team_name = ""
+        team_overview = ""
+        member_inputs: dict[str, dict[str, str]] = {}
+
+        if record_mode == "팀 전체":
+            st.subheader("4. 팀 정보")
+            team_name = st.text_input(
+                "팀명 (또는 조 번호)",
+                placeholder="예: 1조 / 알파팀",
+            )
+            team_overview = st.text_area(
+                "팀 전체 관찰·활동 요약 *",
+                height=100,
+                placeholder="팀 전체가 무엇을 했고, 어떤 분위기·성과였는지 적어 주세요.",
             )
 
-        st.subheader("5. 구체적 관찰 사실 및 우수 행동 특성")
-        st.markdown(
-            """
-            <div class="guide-box">
-            <strong>세특 작성 가이드:</strong>
-            주관적 평가(“잘함”, “우수함”)보다 <em>객관적 사실</em>을 적어 주세요.<br>
-            예) “데이터 전처리 오류를 스스로 찾아 팀원에게 설명한 뒤 수정안을 제안함”,
-            “프롬프트 설계를 3회 반복하며 분류 정확도를 개선함”.<br>
-            <strong>누가 · 무엇을 · 어떻게 · 어떤 결과</strong>로 이어졌는지 한두 문장으로
-            기록하면 세특 문구로 바로 변환하기 좋습니다.
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        observation = st.text_area(
-            "관찰 사실 *",
-            height=120,
-            placeholder="학생이 실제로 보인 행동·발언·결과물을 구체적으로 기록해 주세요.",
-        )
-        career = st.text_area(
-            "진로 관련성 및 특이사항",
-            height=80,
-            placeholder="진로와 캠프 내용을 어떻게 연결했는지, 어떤 성취를 보였는지",
-        )
-        etc = st.text_area("기타 의견", height=60, placeholder="기타 특이 관찰 사항")
+            st.subheader("5. 팀원별 역할 · 기여 · 활동")
+            st.markdown(
+                """
+                <div class="guide-box">
+                학생을 자세히 몰라도 괜찮습니다.
+                <strong>맡은 역할 / 기여한 점 / 활동 내용</strong>만 기억나는 대로 적어 주세요.
+                (비워 둔 학생은 팀 공통 요약만 시트에 남깁니다.)
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            if not selected_students:
+                st.caption("↑ 위에서 팀원을 먼저 선택해 주세요.")
+            else:
+                for s in selected_students:
+                    key = student_key(s)
+                    st.markdown(f"**{student_label(s)}**")
+                    r1, r2 = st.columns(2)
+                    with r1:
+                        role = st.text_input(
+                            "맡은 역할",
+                            key=f"role_{key}",
+                            placeholder="예: 발표, 코딩, 자료조사",
+                        )
+                    with r2:
+                        contribution = st.text_input(
+                            "기여한 점",
+                            key=f"contrib_{key}",
+                            placeholder="예: UI 설계 주도, 오류 수정",
+                        )
+                    member_activity = st.text_area(
+                        "활동 내용",
+                        key=f"act_{key}",
+                        height=70,
+                        placeholder="이 학생이 팀에서 실제로 한 일",
+                    )
+                    member_inputs[key] = {
+                        "role": role,
+                        "contribution": contribution,
+                        "member_activity": member_activity,
+                        "label": student_label(s),
+                    }
+                    st.divider()
+
+            career = st.text_area(
+                "진로 관련성 및 특이사항 (팀/공통)",
+                height=70,
+                placeholder="진로 연결·특이 사항이 있으면 적어 주세요.",
+            )
+            etc = st.text_area("기타 의견", height=60)
+            observation = team_overview  # 팀 공통 관찰로 사용
+        else:
+            st.subheader("4. 구체적 관찰 사실")
+            st.markdown(
+                """
+                <div class="guide-box">
+                <strong>세특 작성 가이드:</strong>
+                주관적 평가(“잘함”)보다 <em>객관적 사실</em>을 적어 주세요.<br>
+                예) “데이터 전처리 오류를 스스로 찾아 팀원에게 설명한 뒤 수정안을 제안함”.
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+            observation = st.text_area(
+                "관찰 사실 *",
+                height=120,
+                placeholder="학생이 보인 행동·발언·결과물을 구체적으로 기록해 주세요.",
+            )
+            # 개별 모드에서도 역할·기여를 선택적으로 적을 수 있음
+            st.subheader("5. 역할 · 기여 (선택)")
+            role = st.text_input("맡은 역할", placeholder="예: 팀 리더, 발표")
+            contribution = st.text_input("기여한 점", placeholder="예: 모델 학습 담당")
+            member_activity = st.text_area(
+                "활동 내용",
+                height=70,
+                placeholder="이 학생이 수행한 구체적 활동",
+            )
+            career = st.text_area("진로 관련성 및 특이사항", height=70)
+            etc = st.text_area("기타 의견", height=60)
+
+            if single_student:
+                member_inputs[student_key(single_student)] = {
+                    "role": role,
+                    "contribution": contribution,
+                    "member_activity": member_activity,
+                    "label": student_label(single_student),
+                }
 
         submitted = st.form_submit_button(
-            "저장 (Google Sheets)",
+            "저장하기 (Google Sheets)",
             type="primary",
             use_container_width=True,
         )
@@ -382,166 +609,111 @@ def render_observation_form() -> None:
         return
 
     # ---- 유효성 검사 ----
-    if not instructor.strip():
-        st.error("교강사 정보(이름 또는 소속)를 입력해 주세요.")
+    if teacher == "(선택)":
+        st.error("선생님 성함을 선택해 주세요.")
         return
-    if not activity.strip():
+    if not activity_topic.strip():
         st.error("주요 활동 내용 및 주제를 입력해 주세요.")
         return
-    if len(observation.strip()) < 5:
-        st.error("관찰 사실은 5자 이상 구체적으로 작성해 주세요.")
-        return
 
-    # 선택 학생 찾기
-    selected = next(
-        (s for s in filtered if student_label(s) == student_choice),
-        None,
-    )
-    if selected is None:
-        st.error("선택한 학생 정보를 찾을 수 없습니다. 다시 선택해 주세요.")
-        return
+    if record_mode == "개별 학생":
+        if single_student is None:
+            st.error("대상 학생을 선택해 주세요.")
+            return
+        if len(observation.strip()) < 5:
+            st.error("관찰 사실은 5자 이상 작성해 주세요.")
+            return
+    else:
+        if not selected_students:
+            st.error("팀원을 한 명 이상 선택해 주세요.")
+            return
+        if len(observation.strip()) < 5:
+            st.error("팀 전체 관찰·활동 요약을 5자 이상 작성해 주세요.")
+            return
 
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    row = [
-        now,
-        instructor.strip(),
-        selected["grade"],
-        selected["class"],
-        selected["num"],
-        selected["name"],
-        activity.strip(),
-        " | ".join(competencies) if competencies else "",
-        understanding if understanding else "",
-        problem_solving,
-        attitude,
-        observation.strip(),
-        career.strip(),
-        etc.strip(),
-    ]
+    rows: list[list[Any]] = []
+
+    if record_mode == "개별 학생" and single_student is not None:
+        info = member_inputs.get(student_key(single_student), {})
+        rows.append(
+            build_row(
+                now=now,
+                record_type="개별",
+                teacher=teacher,
+                team_name="",
+                student=single_student,
+                role=info.get("role", "").strip(),
+                contribution=info.get("contribution", "").strip(),
+                member_activity=info.get("member_activity", "").strip(),
+                activity_topic=activity_topic.strip(),
+                competencies=competencies,
+                understanding=understanding,
+                problem_solving=problem_solving,
+                attitude=attitude,
+                observation=observation.strip(),
+                career=career.strip(),
+                etc=etc.strip(),
+            )
+        )
+    else:
+        # 팀: 팀원마다 1행 (공통 요약 + 개인 역할/기여)
+        for s in selected_students:
+            info = member_inputs.get(student_key(s), {})
+            rows.append(
+                build_row(
+                    now=now,
+                    record_type="팀",
+                    teacher=teacher,
+                    team_name=team_name.strip(),
+                    student=s,
+                    role=info.get("role", "").strip(),
+                    contribution=info.get("contribution", "").strip(),
+                    member_activity=info.get("member_activity", "").strip(),
+                    activity_topic=activity_topic.strip(),
+                    competencies=competencies,
+                    understanding=understanding,
+                    problem_solving=problem_solving,
+                    attitude=attitude,
+                    observation=observation.strip(),
+                    career=career.strip(),
+                    etc=etc.strip(),
+                )
+            )
 
     with st.spinner("Google Sheets에 저장하는 중..."):
-        ok, message = append_record_to_sheet(row)
+        ok, message = append_records_to_sheet(rows)
 
     if ok:
-        st.success(f"저장 완료! {selected['name']} 학생 기록이 취합되었습니다. ({message})")
+        if record_mode == "개별 학생" and single_student:
+            st.success(
+                f"저장 완료! {teacher} 선생님 · {single_student['name']} 학생 기록이 "
+                f"Google Sheets에 담겼습니다."
+            )
+        else:
+            names = ", ".join(s["name"] for s in selected_students)
+            st.success(
+                f"저장 완료! {teacher} 선생님 · 팀 기록 {len(rows)}건 "
+                f"({names})이 Google Sheets에 담겼습니다."
+            )
         st.balloons()
-        # 화면에서도 방금 저장한 내용 확인
         with st.expander("저장된 내용 미리보기", expanded=False):
-            preview = dict(zip(SHEET_HEADERS, row))
-            st.json(preview)
+            for row in rows:
+                st.json(dict(zip(SHEET_HEADERS, row)))
     else:
         st.error(message)
         st.info(
-            "네트워크·인증 문제로 시트에 저장되지 않았습니다. "
-            "입력 내용을 복사해 두시거나, 아래 HTML 화면에서 CSV로 백업해 주세요."
+            "시트에 저장되지 않았습니다. 아래 내용을 복사해 두셨다가 "
+            "연동이 복구되면 다시 저장해 주세요."
         )
         with st.expander("입력 내용 백업 (복사)", expanded=True):
-            st.json(dict(zip(SHEET_HEADERS, row)))
+            for row in rows:
+                st.json(dict(zip(SHEET_HEADERS, row)))
 
 
-def render_html_viewer() -> None:
-    """htmls/index.html 을 Streamlit 안에서 엽니다."""
-    st.markdown(
-        '<div class="main-title">HTML 관찰 기록 화면</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        '<p class="sub-caption">'
-        "기존 <code>htmls/index.html</code> UI입니다. "
-        "브라우저 로컬에 임시 저장되며 CSV로 내보낼 수 있습니다. "
-        "Google Sheets 실시간 취합은 왼쪽/위 탭의 「관찰 기록 입력」을 사용해 주세요."
-        "</p>",
-        unsafe_allow_html=True,
-    )
-
-    if not HTML_PATH.exists():
-        st.error(f"HTML 파일을 찾을 수 없습니다: {HTML_PATH}")
-        return
-
-    try:
-        html_content = HTML_PATH.read_text(encoding="utf-8")
-    except OSError as exc:
-        st.error(f"HTML 파일을 읽는 중 오류: {exc}")
-        return
-
-    # iframe 높이: 모바일에서도 스크롤 가능하도록 충분히 확보
-    components.html(html_content, height=900, scrolling=True)
-
-    st.download_button(
-        label="index.html 다운로드",
-        data=html_content,
-        file_name="index.html",
-        mime="text/html",
-    )
-
-
-def render_setup_help() -> None:
-    """구글 시트 연동 사전 설정 안내."""
-    st.markdown("### Google Sheets 연동 사전 설정 (요약)")
-    st.markdown(
-        """
-1. **Google Cloud Console** ([console.cloud.google.com](https://console.cloud.google.com/)) 에서 프로젝트 생성  
-2. **API 및 서비스 → 라이브러리** 에서 **Google Sheets API**, **Google Drive API** 사용 설정  
-3. **사용자 인증 정보 → 서비스 계정** 생성 후 JSON 키 다운로드  
-4. 취합용 **Google 스프레드시트**를 만들고, 서비스 계정 이메일(`...@....iam.gserviceaccount.com`)에 **편집자** 권한으로 공유  
-5. 스프레드시트 URL의 `/d/` 와 `/edit` 사이 문자열이 **Sheet ID** 입니다.  
-6. 프로젝트 루트에 `credentials.json` 으로 JSON 키를 두거나, `.streamlit/secrets.toml` 에 아래처럼 설정:
-
-```toml
-google_sheet_id = "여기에_시트_ID"
-worksheet_name = "관찰기록"
-
-[gcp_service_account]
-type = "service_account"
-project_id = "..."
-private_key_id = "..."
-private_key = "-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----\\n"
-client_email = "...@....iam.gserviceaccount.com"
-client_id = "..."
-auth_uri = "https://accounts.google.com/o/oauth2/auth"
-token_uri = "https://oauth2.googleapis.com/token"
-```
-
-7. `streamlit run app.py` 실행 후 「관찰 기록 입력」에서 저장하면 시트에 행이 추가됩니다.
-        """
-    )
-
-    sheet_id, ws_name = _get_spreadsheet_config()
-    creds = _load_service_account_info()
-    st.write("**현재 환경 점검**")
-    st.write(
-        {
-            "서비스 계정 JSON": "감지됨" if creds else "없음",
-            "google_sheet_id": sheet_id or "미설정",
-            "worksheet_name": ws_name,
-            "htmls/index.html": "있음" if HTML_PATH.exists() else "없음",
-        }
-    )
-
-
-# ---------------------------------------------------------------------------
-# 메인
-# ---------------------------------------------------------------------------
 def main() -> None:
     apply_custom_css()
-
-    with st.sidebar:
-        st.markdown("### 캠프 관찰 기록")
-        st.caption("제6회 창의융합 AI·SW 캠프")
-        page = st.radio(
-            "메뉴",
-            options=["관찰 기록 입력", "HTML 기록 화면", "연동 설정 안내"],
-            index=0,
-        )
-        st.divider()
-        st.caption("로그인 없이 링크로 접속 · 모바일/PC 지원")
-
-    if page == "관찰 기록 입력":
-        render_observation_form()
-    elif page == "HTML 기록 화면":
-        render_html_viewer()
-    else:
-        render_setup_help()
+    render_observation_form()
 
 
 if __name__ == "__main__":
