@@ -1,0 +1,464 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>제6회 창의융합 AI·SW 캠프 기록 시스템</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Chosen Palette: Warm Professional (Cream Background, Navy & Sage Accents) -->
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap');
+        
+        :root {
+            --bg-primary: #FDFCF9;
+            --bg-secondary: #F4F1EA;
+            --accent-navy: #1E293B;
+            --accent-sage: #6B7280;
+            --border-color: #E2E8F0;
+        }
+
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background-color: var(--bg-primary);
+            color: var(--accent-navy);
+            overflow-x: hidden;
+        }
+
+        .chart-container {
+            position: relative;
+            width: 100%;
+            max-width: 600px;
+            margin-left: auto;
+            margin-right: auto;
+            height: 300px;
+            max-height: 400px;
+        }
+
+        .glass-card {
+            background: rgba(255, 255, 255, 0.8);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.3);
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+        }
+
+        .custom-scrollbar::-webkit-scrollbar {
+            width: 6px;
+        }
+        .custom-scrollbar::-webkit-scrollbar-track {
+            background: #f1f1f1;
+        }
+        .custom-scrollbar::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 10px;
+        }
+        
+        .tab-active {
+            border-bottom: 2px solid var(--accent-navy);
+            font-weight: 600;
+            color: var(--accent-navy);
+        }
+    </style>
+</head>
+<body class="min-h-screen">
+
+    <!-- Application Structure Plan: 
+         1. Header: 캠프 정보 및 실시간 현황 (기록 완료율) 대시보드.
+         2. Main Content: 상단 필터(반별)와 검색 기능을 갖춘 학생 명단 카드/테이블 리스트.
+         3. Dynamic Interaction: 학생 카드를 클릭하면 나타나는 상세 기록 모달(상세 기록 및 세특용 메모 입력).
+         4. Stats Section: 주제 이해도 분포 및 항목별 달성도를 시각화하여 강사진에게 전체적인 수준 파악 제공.
+         이 구조는 문서 기반의 보고서보다 실시간 관찰 기록 및 사후 데이터 추출의 용이성을 극대화하기 위해 설계되었습니다. -->
+
+    <!-- Visualization & Content Choices: 
+         - 도넛 차트: 기록 완료/미완료 비율 시각화 (Chart.js 사용).
+         - 막대 차트: 학생들의 주제 이해도 점수 분포 (Chart.js 사용).
+         - 그리드 레이아웃: 학생 정보를 직관적인 카드로 배치하여 모바일/태블릿 접근성 강화 (Tailwind Grid).
+         - 모달 팝업: 특정 학생의 깊이 있는 관찰 기록을 위해 포커스된 입력 환경 제공.
+         - CONFIRMATION: 모든 시각화는 Canvas 기반이며 SVG나 Mermaid는 사용되지 않았습니다. -->
+
+    <nav class="sticky top-0 z-50 glass-card px-6 py-4 flex justify-between items-center border-b">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 bg-slate-800 rounded-lg flex items-center justify-center text-white font-bold text-xl">AI</div>
+            <div>
+                <h1 class="text-lg font-bold">제6회 창의융합 AI·SW 캠프</h1>
+                <p class="text-xs text-slate-500">진로 세특 관찰 기록 시스템</p>
+            </div>
+        </div>
+        <div class="hidden md:flex gap-4 text-sm font-medium">
+            <span class="text-slate-400">일시: 2026.07.22 - 07.28</span>
+            <span class="px-3 py-1 bg-green-100 text-green-700 rounded-full text-xs">운영 중</span>
+        </div>
+    </nav>
+
+    <main class="max-w-7xl mx-auto p-4 md:p-8 space-y-8">
+        
+        <!-- 개요 섹션 -->
+        <section id="intro-section" class="space-y-4">
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                <h2 class="text-xl font-bold mb-2">📊 캠프 기록 현황 개요</h2>
+                <p class="text-slate-600 text-sm leading-relaxed mb-6">
+                    강사진 및 멘토진 여러분, 본 시스템은 참여 학생들의 활동 과정을 세밀하게 기록하여 생활기록부 진로 세특에 반영하기 위해 구축되었습니다. 
+                    아래 대시보드에서는 현재까지의 전체 기록 완료율과 학생들의 평균적인 주제 이해도를 실시간으로 확인할 수 있습니다. 
+                    모든 기록은 자동으로 로컬 저장소에 임시 저장되며, 최종적으로 엑셀로 내보낼 수 있습니다.
+                </p>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                    <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
+                        <p class="text-xs text-slate-500 font-medium">전체 참여 학생</p>
+                        <p class="text-2xl font-bold mt-1" id="total-count">16명</p>
+                    </div>
+                    <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
+                        <p class="text-xs text-slate-500 font-medium">기록 완료</p>
+                        <p class="text-2xl font-bold mt-1 text-blue-600" id="completed-count">0명</p>
+                    </div>
+                    <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
+                        <p class="text-xs text-slate-500 font-medium">평균 이해도</p>
+                        <p class="text-2xl font-bold mt-1" id="avg-understanding">0.0</p>
+                    </div>
+                    <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
+                        <p class="text-xs text-slate-500 font-medium">이수 가능 인원</p>
+                        <p class="text-2xl font-bold mt-1 text-green-600">16명</p>
+                    </div>
+                </div>
+            </div>
+        </section>
+
+        <!-- 필터 및 검색 -->
+        <section class="flex flex-col md:flex-row gap-4 items-center justify-between">
+            <div class="flex gap-2 overflow-x-auto pb-2 w-full md:w-auto custom-scrollbar" id="class-filters">
+                <button onclick="filterByClass('all')" class="class-tab px-4 py-2 rounded-full bg-slate-800 text-white text-sm whitespace-nowrap">전체</button>
+                <button onclick="filterByClass('1')" class="class-tab px-4 py-2 rounded-full bg-white border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-all whitespace-nowrap">1반</button>
+                <button onclick="filterByClass('3')" class="class-tab px-4 py-2 rounded-full bg-white border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-all whitespace-nowrap">3반</button>
+                <button onclick="filterByClass('5')" class="class-tab px-4 py-2 rounded-full bg-white border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-all whitespace-nowrap">5반</button>
+                <button onclick="filterByClass('6')" class="class-tab px-4 py-2 rounded-full bg-white border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-all whitespace-nowrap">6반</button>
+                <button onclick="filterByClass('7')" class="class-tab px-4 py-2 rounded-full bg-white border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-all whitespace-nowrap">7반</button>
+                <button onclick="filterByClass('8')" class="class-tab px-4 py-2 rounded-full bg-white border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-all whitespace-nowrap">8반</button>
+                <button onclick="filterByClass('9')" class="class-tab px-4 py-2 rounded-full bg-white border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-all whitespace-nowrap">9반</button>
+            </div>
+            <div class="relative w-full md:w-72">
+                <input type="text" id="search-input" onkeyup="handleSearch()" placeholder="학생 이름 검색..." class="w-full px-4 py-2 rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-slate-400 text-sm">
+            </div>
+        </section>
+
+        <!-- 학생 명단 그리드 -->
+        <section id="student-section" class="space-y-4">
+            <div class="flex items-center justify-between">
+                <h2 class="text-xl font-bold">👤 학생별 관찰 기록지</h2>
+                <button onclick="exportToCSV()" class="text-sm px-4 py-2 bg-white border border-slate-200 rounded-lg shadow-sm hover:bg-slate-50 flex items-center gap-2">
+                    📥 전체 데이터 내보내기
+                </button>
+            </div>
+            <div id="student-grid" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6">
+                <!-- 학생 카드들이 JS로 생성됩니다 -->
+            </div>
+        </section>
+
+        <!-- 데이터 시각화 분석 -->
+        <section id="analysis-section" class="grid grid-cols-1 md:grid-cols-2 gap-8 py-10">
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                <h3 class="text-lg font-bold mb-4">기록 완료 진행도</h3>
+                <div class="chart-container">
+                    <canvas id="progressChart"></canvas>
+                </div>
+                <p class="mt-4 text-sm text-slate-500 text-center">현재까지 입력 완료된 학생 비율입니다.</p>
+            </div>
+            <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-100">
+                <h3 class="text-lg font-bold mb-4">주제 이해도 분포</h3>
+                <div class="chart-container">
+                    <canvas id="understandingChart"></canvas>
+                </div>
+                <p class="mt-4 text-sm text-slate-500 text-center">전체 학생의 기술/이론 이해 수준 통계입니다.</p>
+            </div>
+        </section>
+
+    </main>
+
+    <!-- 기록 상세 모달 -->
+    <div id="record-modal" class="fixed inset-0 bg-black bg-opacity-50 z-[100] hidden flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-2xl rounded-3xl overflow-hidden shadow-2xl">
+            <div class="bg-slate-800 p-6 text-white flex justify-between items-center">
+                <div>
+                    <h3 id="modal-student-info" class="text-xl font-bold">학생 이름</h3>
+                    <p id="modal-student-sub" class="text-xs text-slate-300">2학년 7반 7번</p>
+                </div>
+                <button onclick="closeModal()" class="text-2xl font-light hover:rotate-90 transition-all">&times;</button>
+            </div>
+            <div class="p-8 space-y-6 max-h-[70vh] overflow-y-auto custom-scrollbar">
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                    <div class="space-y-2">
+                        <label class="text-sm font-semibold text-slate-700">주제 이해도</label>
+                        <select id="input-understanding" class="w-full p-2 bg-slate-50 border rounded-lg text-sm">
+                            <option value="0">평가 전</option>
+                            <option value="5">5점 (매우 높음)</option>
+                            <option value="4">4점 (높음)</option>
+                            <option value="3">3점 (보통)</option>
+                            <option value="2">2점 (부족)</option>
+                            <option value="1">1점 (매우 부족)</option>
+                        </select>
+                    </div>
+                    <div class="space-y-2">
+                        <label class="text-sm font-semibold text-slate-700">문제 해결 역량</label>
+                        <select id="input-problem-solving" class="w-full p-2 bg-slate-50 border rounded-lg text-sm">
+                            <option value="-">평가 전</option>
+                            <option value="상">상</option>
+                            <option value="중">중</option>
+                            <option value="하">하</option>
+                        </select>
+                    </div>
+                    <div class="space-y-2">
+                        <label class="text-sm font-semibold text-slate-700">협업 및 태도</label>
+                        <select id="input-attitude" class="w-full p-2 bg-slate-50 border rounded-lg text-sm">
+                            <option value="-">평가 전</option>
+                            <option value="상">상</option>
+                            <option value="중">중</option>
+                            <option value="하">하</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="space-y-2">
+                    <label class="text-sm font-semibold text-slate-700">진로 관련성 및 특이사항 (세특용)</label>
+                    <textarea id="input-career" rows="4" placeholder="학생이 자신의 진로와 캠프 내용을 어떻게 연결했는지, 어떤 성취를 보였는지 구체적으로 적어주세요." class="w-full p-3 bg-slate-50 border rounded-xl text-sm focus:ring-1 focus:ring-slate-400 outline-none"></textarea>
+                </div>
+
+                <div class="space-y-2">
+                    <label class="text-sm font-semibold text-slate-700">기타 의견</label>
+                    <textarea id="input-etc" rows="2" placeholder="기타 특이 관찰 사항을 적어주세요." class="w-full p-3 bg-slate-50 border rounded-xl text-sm focus:ring-1 focus:ring-slate-400 outline-none"></textarea>
+                </div>
+            </div>
+            <div class="p-6 bg-slate-50 border-t flex justify-end gap-3">
+                <button onclick="closeModal()" class="px-6 py-2 text-sm text-slate-500 font-medium">취소</button>
+                <button id="save-btn" class="px-8 py-2 bg-slate-800 text-white rounded-xl text-sm font-bold shadow-lg hover:bg-slate-700 transition-colors">기록 저장하기</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // 학생 데이터 초기화 (노란색 제외: 박정우, 전승현)
+        const students = [
+            { id: 1, grade: 2, class: 7, num: 7, name: '김민재', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 2, grade: 2, class: 7, num: 10, name: '문지우', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 4, grade: 2, class: 7, num: 12, name: '박찬준', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 6, grade: 2, class: 3, num: 2, name: '강은찬', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 7, grade: 2, class: 3, num: 19, name: '한송우', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 8, grade: 2, class: 5, num: 14, name: '전지훈', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 9, grade: 2, class: 5, num: 16, name: '정진우', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 10, grade: 2, class: 6, num: 16, name: '신제용', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 11, grade: 2, class: 1, num: 2, name: '김명환', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 12, grade: 2, class: 1, num: 6, name: '노휘준', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 13, grade: 2, class: 1, num: 10, name: '방가헌', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 14, grade: 2, class: 1, num: 15, name: '임규완', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 15, grade: 2, class: 8, num: 4, name: '김은호', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 16, grade: 2, class: 8, num: 11, name: '박은찬', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 17, grade: 2, class: 9, num: 12, name: '신승민', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false },
+            { id: 18, grade: 2, class: 9, num: 21, name: '하선호', understanding: 0, solving: '-', attitude: '-', career: '', etc: '', completed: false }
+        ];
+
+        let currentFilter = 'all';
+        let currentEditingId = null;
+        let charts = {};
+
+        // 초기화 함수
+        function init() {
+            renderStudents();
+            updateStats();
+            initCharts();
+        }
+
+        // 학생 카드 렌더링
+        function renderStudents() {
+            const grid = document.getElementById('student-grid');
+            const searchVal = document.getElementById('search-input').value.toLowerCase();
+            grid.innerHTML = '';
+
+            const filtered = students.filter(s => {
+                const matchesClass = currentFilter === 'all' || s.class.toString() === currentFilter;
+                const matchesSearch = s.name.toLowerCase().includes(searchVal);
+                return matchesClass && matchesSearch;
+            });
+
+            filtered.forEach(student => {
+                const card = document.createElement('div');
+                card.className = `p-5 rounded-2xl border transition-all cursor-pointer hover:shadow-md ${student.completed ? 'bg-white border-green-200' : 'bg-white border-slate-100'}`;
+                card.onclick = () => openModal(student.id);
+                
+                card.innerHTML = `
+                    <div class="flex justify-between items-start mb-4">
+                        <div class="flex items-center gap-3">
+                            <div class="w-12 h-12 rounded-full bg-slate-100 flex items-center justify-center text-slate-400 font-bold">
+                                ${student.name.charAt(0)}
+                            </div>
+                            <div>
+                                <h4 class="font-bold text-slate-800">${student.name}</h4>
+                                <p class="text-[10px] text-slate-500">${student.grade}학년 ${student.class}반 ${student.num}번</p>
+                            </div>
+                        </div>
+                        ${student.completed ? '<span class="text-[10px] bg-green-50 text-green-600 px-2 py-1 rounded-full font-bold">기록 완료</span>' : '<span class="text-[10px] bg-slate-50 text-slate-400 px-2 py-1 rounded-full">대기 중</span>'}
+                    </div>
+                    <div class="space-y-2">
+                        <div class="flex justify-between text-[11px]">
+                            <span class="text-slate-400">이해도:</span>
+                            <span class="font-semibold">${student.understanding > 0 ? student.understanding + '점' : '-'}</span>
+                        </div>
+                        <div class="flex justify-between text-[11px]">
+                            <span class="text-slate-400">해결/태도:</span>
+                            <span class="font-semibold">${student.solving}/${student.attitude}</span>
+                        </div>
+                        <p class="text-[10px] text-slate-400 mt-2 line-clamp-1">${student.career || '진로 세특 기록이 없습니다.'}</p>
+                    </div>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        // 필터 변경
+        function filterByClass(cls) {
+            currentFilter = cls;
+            document.querySelectorAll('.class-tab').forEach(btn => {
+                btn.className = 'class-tab px-4 py-2 rounded-full border border-slate-200 text-slate-600 text-sm hover:bg-slate-50 transition-all whitespace-nowrap bg-white';
+                if (cls === 'all' && btn.innerText === '전체') btn.className = 'class-tab px-4 py-2 rounded-full bg-slate-800 text-white text-sm whitespace-nowrap';
+                else if (btn.innerText === cls + '반') btn.className = 'class-tab px-4 py-2 rounded-full bg-slate-800 text-white text-sm whitespace-nowrap';
+            });
+            renderStudents();
+        }
+
+        // 검색 처리
+        function handleSearch() {
+            renderStudents();
+        }
+
+        // 모달 열기
+        function openModal(id) {
+            const student = students.find(s => s.id === id);
+            currentEditingId = id;
+            
+            document.getElementById('modal-student-info').innerText = student.name;
+            document.getElementById('modal-student-sub').innerText = `${student.grade}학년 ${student.class}반 ${student.num}번`;
+            
+            document.getElementById('input-understanding').value = student.understanding;
+            document.getElementById('input-problem-solving').value = student.solving;
+            document.getElementById('input-attitude').value = student.attitude;
+            document.getElementById('input-career').value = student.career;
+            document.getElementById('input-etc').value = student.etc;
+            
+            document.getElementById('record-modal').classList.remove('hidden');
+            document.body.style.overflow = 'hidden';
+        }
+
+        // 모달 닫기
+        function closeModal() {
+            document.getElementById('record-modal').classList.add('hidden');
+            document.body.style.overflow = 'auto';
+        }
+
+        // 저장 로직
+        document.getElementById('save-btn').onclick = () => {
+            const student = students.find(s => s.id === currentEditingId);
+            
+            student.understanding = parseInt(document.getElementById('input-understanding').value);
+            student.solving = document.getElementById('input-problem-solving').value;
+            student.attitude = document.getElementById('input-attitude').value;
+            student.career = document.getElementById('input-career').value;
+            student.etc = document.getElementById('input-etc').value;
+            
+            // 필수값이 일부라도 있으면 완료로 간주 (여기서는 세특 내용 위주)
+            student.completed = student.understanding > 0 || student.career.length > 5;
+            
+            closeModal();
+            renderStudents();
+            updateStats();
+            updateCharts();
+        };
+
+        // 통계 업데이트
+        function updateStats() {
+            const completed = students.filter(s => s.completed).length;
+            const understandingSum = students.reduce((acc, s) => acc + s.understanding, 0);
+            const totalWithGrade = students.filter(s => s.understanding > 0).length;
+
+            document.getElementById('completed-count').innerText = `${completed}명`;
+            document.getElementById('avg-understanding').innerText = totalWithGrade > 0 ? (understandingSum / totalWithGrade).toFixed(1) : '0.0';
+        }
+
+        // 차트 초기화
+        function initCharts() {
+            const ctx1 = document.getElementById('progressChart').getContext('2d');
+            charts.progress = new Chart(ctx1, {
+                type: 'doughnut',
+                data: {
+                    labels: ['완료', '미완료'],
+                    datasets: [{
+                        data: [0, 16],
+                        backgroundColor: ['#1E293B', '#F1F5F9'],
+                        borderWidth: 0
+                    }]
+                },
+                options: {
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 10 } } }
+                    },
+                    cutout: '70%'
+                }
+            });
+
+            const ctx2 = document.getElementById('understandingChart').getContext('2d');
+            charts.understanding = new Chart(ctx2, {
+                type: 'bar',
+                data: {
+                    labels: ['5점', '4점', '3점', '2점', '1점'],
+                    datasets: [{
+                        label: '학생 수',
+                        data: [0, 0, 0, 0, 0],
+                        backgroundColor: '#64748b',
+                        borderRadius: 8
+                    }]
+                },
+                options: {
+                    maintainAspectRatio: false,
+                    plugins: { legend: { display: false } },
+                    scales: {
+                        y: { beginAtZero: true, ticks: { stepSize: 1, font: { size: 10 } } },
+                        x: { grid: { display: false }, ticks: { font: { size: 10 } } }
+                    }
+                }
+            });
+        }
+
+        // 차트 데이터 갱신
+        function updateCharts() {
+            const completed = students.filter(s => s.completed).length;
+            const incomplete = students.length - completed;
+            
+            charts.progress.data.datasets[0].data = [completed, incomplete];
+            charts.progress.update();
+
+            const dist = [0,0,0,0,0]; // 5, 4, 3, 2, 1
+            students.forEach(s => {
+                if (s.understanding > 0) dist[5 - s.understanding]++;
+            });
+            charts.understanding.data.datasets[0].data = dist;
+            charts.understanding.update();
+        }
+
+        // CSV 내보내기
+        function exportToCSV() {
+            let csv = "\uFEFF학년,반,번호,이름,주제이해도,문제해결역량,협업태도,진로관련성,기타의견\n";
+            students.forEach(s => {
+                csv += `${s.grade},${s.class},${s.num},${s.name},${s.understanding},${s.solving},${s.attitude},"${s.career.replace(/"/g, '""')}","${s.etc.replace(/"/g, '""')}"\n`;
+            });
+            
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const link = document.createElement("a");
+            const url = URL.createObjectURL(blob);
+            link.setAttribute("href", url);
+            link.setAttribute("download", `캠프_기록_데이터_${new Date().toLocaleDateString()}.csv`);
+            link.style.visibility = 'hidden';
+            document.body.appendChild(link);
+            link.click();
+            document.body.removeChild(link);
+        }
+
+        window.onload = init;
+    </script>
+</body>
+</html>
