@@ -9,13 +9,15 @@
 4. 개별 학생 또는 팀 전체로 기록 가능
    - 팀 기록 시: 팀원별 맡은 역할 / 기여한 점 / 활동 내용 입력
 5. '저장' 시 Google Sheets에 행 단위로 실시간 누적 저장
+   - 초간단: Apps Script 웹훅 URL 한 줄 (권장)
+   - 고급: GCP 서비스 계정 + gspread
 
 실행 방법
 ---------
     pip install -r requirements.txt
     streamlit run app.py
 
-Google Sheets 연동은 README.md / .streamlit/secrets.toml.example 을 참고하세요.
+연동은 README.md / google_apps_script/Code.gs 를 참고하세요.
 """
 
 from __future__ import annotations
@@ -118,8 +120,21 @@ STUDENTS: list[dict[str, Any]] = [
 # ---------------------------------------------------------------------------
 # Google Sheets 연동
 # ---------------------------------------------------------------------------
+def _get_webhook_url() -> str | None:
+    """초간단 연동: Apps Script 웹 앱 URL (한 줄만 설정하면 됨)."""
+    try:
+        url = st.secrets.get("google_sheets_webhook_url") or st.secrets.get(
+            "GOOGLE_SHEETS_WEBHOOK_URL"
+        )
+        if url and str(url).strip():
+            return str(url).strip()
+    except Exception:
+        pass
+    return None
+
+
 def _load_service_account_info() -> dict[str, Any] | None:
-    """서비스 계정 JSON을 secrets 또는 로컬 파일에서 불러옵니다."""
+    """(고급) 서비스 계정 JSON을 secrets 또는 로컬 파일에서 불러옵니다."""
     try:
         if "gcp_service_account" in st.secrets:
             return dict(st.secrets["gcp_service_account"])
@@ -140,7 +155,7 @@ def _load_service_account_info() -> dict[str, Any] | None:
 
 
 def _get_spreadsheet_config() -> tuple[str | None, str]:
-    """시트 ID와 워크시트 이름."""
+    """(고급) 시트 ID와 워크시트 이름."""
     sheet_id = None
     worksheet_name = "관찰기록"
     try:
@@ -153,7 +168,7 @@ def _get_spreadsheet_config() -> tuple[str | None, str]:
 
 @st.cache_resource(show_spinner=False)
 def get_gspread_client():
-    """gspread 클라이언트를 캐시해 재사용합니다."""
+    """(고급) gspread 클라이언트를 캐시해 재사용합니다."""
     import gspread
     from google.oauth2.service_account import Credentials
 
@@ -179,7 +194,6 @@ def _beautify_header(worksheet) -> None:
         sheet_id = worksheet.id
 
         requests = [
-            # 1행 고정
             {
                 "updateSheetProperties": {
                     "properties": {
@@ -189,7 +203,6 @@ def _beautify_header(worksheet) -> None:
                     "fields": "gridProperties.frozenRowCount",
                 }
             },
-            # 헤더 굵게 + 배경 + 가운데 정렬
             {
                 "repeatCell": {
                     "range": {
@@ -213,14 +226,13 @@ def _beautify_header(worksheet) -> None:
                     "fields": "userEnteredFormat(backgroundColor,textFormat,horizontalAlignment)",
                 }
             },
-            # 열 너비 자동에 가깝게 (관찰사실 등 넓게)
             {
                 "updateDimensionProperties": {
                     "range": {
                         "sheetId": sheet_id,
                         "dimension": "COLUMNS",
-                        "startIndex": 16,  # 관찰사실
-                        "endIndex": 17,
+                        "startIndex": 17,
+                        "endIndex": 18,
                     },
                     "properties": {"pixelSize": 280},
                     "fields": "pixelSize",
@@ -231,8 +243,8 @@ def _beautify_header(worksheet) -> None:
                     "range": {
                         "sheetId": sheet_id,
                         "dimension": "COLUMNS",
-                        "startIndex": 9,
-                        "endIndex": 11,  # 기여한점, 활동내용
+                        "startIndex": 10,
+                        "endIndex": 12,
                     },
                     "properties": {"pixelSize": 200},
                     "fields": "pixelSize",
@@ -241,7 +253,6 @@ def _beautify_header(worksheet) -> None:
         ]
         spreadsheet.batch_update({"requests": requests})
     except Exception:
-        # 서식 실패해도 데이터 저장은 계속 진행
         pass
 
 
@@ -256,21 +267,67 @@ def ensure_header_row(worksheet) -> None:
         worksheet.append_row(SHEET_HEADERS, value_input_option="USER_ENTERED")
         _beautify_header(worksheet)
     elif existing[: len(SHEET_HEADERS)] != SHEET_HEADERS:
-        # 헤더가 다르면 1행을 덮어씀 (데이터는 2행부터 유지)
         worksheet.update("A1", [SHEET_HEADERS], value_input_option="USER_ENTERED")
         _beautify_header(worksheet)
 
 
-def append_records_to_sheet(rows: list[list[Any]]) -> tuple[bool, str]:
-    """여러 행을 Google Sheets에 한 번에 추가합니다."""
+def _post_apps_script(url: str, payload: dict[str, Any]) -> Any:
+    """
+    Google Apps Script 웹 앱은 POST 후 리다이렉트하는 경우가 많아
+    302를 따라가며 같은 body로 다시 POST 합니다.
+    """
+    import requests
+
+    session = requests.Session()
+    resp = session.post(url, json=payload, timeout=45, allow_redirects=False)
+    for _ in range(6):
+        if resp.status_code not in (301, 302, 303, 307, 308):
+            break
+        next_url = resp.headers.get("Location")
+        if not next_url:
+            break
+        resp = session.post(next_url, json=payload, timeout=45, allow_redirects=False)
+    return resp
+
+
+def append_via_webhook(rows: list[list[Any]]) -> tuple[bool, str]:
+    """Apps Script 웹 앱 URL로 행을 전송합니다. (초간단 방식)"""
+    url = _get_webhook_url()
+    if not url:
+        return False, "웹훅 URL이 없습니다."
+
+    payload = {"headers": SHEET_HEADERS, "rows": rows}
+    try:
+        resp = _post_apps_script(url, payload)
+        text = (resp.text or "").strip()
+        if resp.status_code >= 400:
+            return False, f"웹훅 응답 오류 ({resp.status_code}): {text[:200]}"
+
+        # JSON 응답이면 ok 확인 (HTML이 오면 배포/권한 문제일 수 있음)
+        try:
+            data = resp.json()
+            if data.get("ok") is False:
+                return False, f"시트 저장 실패: {data.get('error', data)}"
+            count = data.get("count", len(rows))
+            return True, f"Google Sheets에 {count}건이 저장되었습니다."
+        except Exception:
+            if "ok" in text.lower() or resp.status_code in (200, 201):
+                return True, f"Google Sheets에 {len(rows)}건이 저장되었습니다."
+            return (
+                False,
+                "웹훅 응답을 해석하지 못했습니다. Apps Script 배포 권한"
+                "(모든 사용자)과 URL을 다시 확인해 주세요.",
+            )
+    except Exception as exc:
+        return False, f"웹훅 전송 오류: {exc}"
+
+
+def append_via_service_account(rows: list[list[Any]]) -> tuple[bool, str]:
+    """서비스 계정(gspread)으로 행을 추가합니다. (고급 방식)"""
     sheet_id, worksheet_name = _get_spreadsheet_config()
 
     if not sheet_id:
-        return (
-            False,
-            "Google Sheet ID가 설정되지 않았습니다. "
-            "운영자가 .streamlit/secrets.toml 에 google_sheet_id 를 설정해야 합니다.",
-        )
+        return False, "google_sheet_id 가 없습니다."
 
     try:
         client = get_gspread_client()
@@ -278,10 +335,7 @@ def append_records_to_sheet(rows: list[list[Any]]) -> tuple[bool, str]:
         return False, str(exc)
 
     if client is None:
-        return (
-            False,
-            "서비스 계정 인증 정보가 없습니다. 운영자에게 문의해 주세요.",
-        )
+        return False, "서비스 계정 인증 정보가 없습니다."
 
     try:
         spreadsheet = client.open_by_key(sheet_id)
@@ -300,6 +354,26 @@ def append_records_to_sheet(rows: list[list[Any]]) -> tuple[bool, str]:
     except Exception as exc:
         return False, f"시트 저장 중 오류: {exc}"
 
+
+def append_records_to_sheet(rows: list[list[Any]]) -> tuple[bool, str]:
+    """
+    Google Sheets에 행을 추가합니다.
+    우선순위: ① Apps Script 웹훅(초간단) → ② 서비스 계정(고급)
+    """
+    if _get_webhook_url():
+        return append_via_webhook(rows)
+
+    sheet_id, _ = _get_spreadsheet_config()
+    if sheet_id and _load_service_account_info():
+        return append_via_service_account(rows)
+
+    return (
+        False,
+        "Google Sheets 연동이 아직 없습니다. "
+        "가장 쉬운 방법: 본인 시트에 Apps Script(google_apps_script/Code.gs)를 "
+        "붙여 배포한 뒤, .streamlit/secrets.toml 에 "
+        'google_sheets_webhook_url = "웹앱URL" 한 줄만 넣으세요.',
+    )
 
 # ---------------------------------------------------------------------------
 # UI 헬퍼
