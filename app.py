@@ -4,10 +4,11 @@
 기능 요약
 ---------
 1. 로그인 없이 링크로 접속해 관찰 기록만 입력 (다른 관리 탭 없음)
-2. 지정된 선생님 명단에서 본인 선택
-3. 개별 학생 또는 팀 전체로 기록 가능
+2. 캠프 활동일(날짜) 선택 후 기록
+3. 지정된 선생님 명단에서 본인 선택
+4. 개별 학생 또는 팀 전체로 기록 가능
    - 팀 기록 시: 팀원별 맡은 역할 / 기여한 점 / 활동 내용 입력
-4. '저장' 시 Google Sheets에 행 단위로 실시간 누적 저장
+5. '저장' 시 Google Sheets에 행 단위로 실시간 누적 저장
 
 실행 방법
 ---------
@@ -38,9 +39,18 @@ st.set_page_config(
 # ---------------------------------------------------------------------------
 # 상수
 # ---------------------------------------------------------------------------
+# 캠프 활동일 (5일 일정 → 4개 날짜 탭)
+CAMP_DATES = [
+    "7/22-23(수-목)",
+    "7/24(금)",
+    "7/27(월)",
+    "7/28(화)",
+]
+
 # Google Sheets 헤더 (첫 행). 시트에 없으면 자동 추가 + 서식 적용
 SHEET_HEADERS = [
     "기록시각",
+    "활동일",
     "기록유형",
     "교강사",
     "팀명",
@@ -353,6 +363,7 @@ def apply_custom_css() -> None:
 def build_row(
     *,
     now: str,
+    activity_date: str,
     record_type: str,
     teacher: str,
     team_name: str,
@@ -383,6 +394,7 @@ def build_row(
 
     return [
         now,
+        activity_date,
         record_type,
         teacher,
         team_name,
@@ -412,9 +424,19 @@ def render_observation_form() -> None:
     )
     st.markdown(
         '<p class="sub-caption">'
-        "제6회 창의융합 AI·SW 캠프 · 저장하면 Google Sheets에 자동 취합됩니다"
+        "제6회 창의융합 AI·SW 캠프 · 날짜별 활동 기록 · 저장 시 Google Sheets에 자동 취합"
         "</p>",
         unsafe_allow_html=True,
+    )
+
+    # ---- 활동일 (날짜 탭) ----
+    st.markdown("**활동일**")
+    activity_date = st.radio(
+        "활동일",
+        options=CAMP_DATES,
+        horizontal=True,
+        label_visibility="collapsed",
+        help="해당 날짜에 관찰한 활동을 기록해 주세요.",
     )
 
     # ---- 기록 유형 / 대상 선택 (폼 밖: 선택에 따라 입력칸이 바뀜) ----
@@ -425,33 +447,20 @@ def render_observation_form() -> None:
         help="학생을 잘 모를 때는 '팀 전체'로 남기고, 팀원별 역할·기여를 적어 주세요.",
     )
 
-    classes = sorted({s["class"] for s in STUDENTS})
-    selected_class = st.selectbox(
-        "반 필터",
-        options=["전체"] + [f"{c}반" for c in classes],
-        index=0,
-    )
-    if selected_class == "전체":
-        filtered = STUDENTS
-    else:
-        class_num = int(selected_class.replace("반", ""))
-        filtered = [s for s in STUDENTS if s["class"] == class_num]
-
     selected_students: list[dict[str, Any]] = []
     single_student: dict[str, Any] | None = None
+    labels = [student_label(s) for s in STUDENTS]
 
     if record_mode == "개별 학생":
-        labels = [student_label(s) for s in filtered]
         choice = st.selectbox("대상 학생 *", options=labels)
-        single_student = next(s for s in filtered if student_label(s) == choice)
+        single_student = next(s for s in STUDENTS if student_label(s) == choice)
     else:
-        labels = [student_label(s) for s in filtered]
         chosen = st.multiselect(
             "팀원 선택 * (여러 명)",
             options=labels,
             help="함께 활동한 학생을 모두 선택하세요.",
         )
-        selected_students = [s for s in filtered if student_label(s) in chosen]
+        selected_students = [s for s in STUDENTS if student_label(s) in chosen]
         if not selected_students:
             st.info("팀원을 한 명 이상 선택하면, 아래에서 역할·기여를 작성할 수 있습니다.")
 
@@ -609,6 +618,9 @@ def render_observation_form() -> None:
         return
 
     # ---- 유효성 검사 ----
+    if not activity_date:
+        st.error("활동일(날짜)을 선택해 주세요.")
+        return
     if teacher == "(선택)":
         st.error("선생님 성함을 선택해 주세요.")
         return
@@ -639,6 +651,7 @@ def render_observation_form() -> None:
         rows.append(
             build_row(
                 now=now,
+                activity_date=activity_date,
                 record_type="개별",
                 teacher=teacher,
                 team_name="",
@@ -663,6 +676,7 @@ def render_observation_form() -> None:
             rows.append(
                 build_row(
                     now=now,
+                    activity_date=activity_date,
                     record_type="팀",
                     teacher=teacher,
                     team_name=team_name.strip(),
@@ -687,13 +701,13 @@ def render_observation_form() -> None:
     if ok:
         if record_mode == "개별 학생" and single_student:
             st.success(
-                f"저장 완료! {teacher} 선생님 · {single_student['name']} 학생 기록이 "
-                f"Google Sheets에 담겼습니다."
+                f"저장 완료! [{activity_date}] {teacher} 선생님 · "
+                f"{single_student['name']} 학생 기록이 Google Sheets에 담겼습니다."
             )
         else:
             names = ", ".join(s["name"] for s in selected_students)
             st.success(
-                f"저장 완료! {teacher} 선생님 · 팀 기록 {len(rows)}건 "
+                f"저장 완료! [{activity_date}] {teacher} 선생님 · 팀 기록 {len(rows)}건 "
                 f"({names})이 Google Sheets에 담겼습니다."
             )
         st.balloons()
