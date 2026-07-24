@@ -33,7 +33,7 @@ import streamlit as st
 # ---------------------------------------------------------------------------
 st.set_page_config(
     page_title="캠프 세특 관찰 기록",
-    page_icon="📝",
+    page_icon="☁️",
     layout="centered",
     initial_sidebar_state="collapsed",
 )
@@ -456,45 +456,231 @@ def student_key(s: dict[str, Any]) -> str:
 
 
 def apply_custom_css() -> None:
+    """여름 하늘색·흰색 톤의 가독성 중심 UI."""
     st.markdown(
         """
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@500;600;700&display=swap" rel="stylesheet">
+        <link href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" rel="stylesheet">
         <style>
-        /* 사이드바·메뉴 숨김 (선생님 공유용 단일 화면) */
-        [data-testid="stSidebar"] { display: none !important; }
-        [data-testid="stSidebarCollapsedControl"] { display: none !important; }
+        :root {
+            --sky-50: #F5FBFF;
+            --sky-100: #E7F4FC;
+            --sky-200: #CDE7F8;
+            --sky-300: #9FCFEF;
+            --sky-500: #3B9DD9;
+            --sky-600: #2B86C0;
+            --sky-800: #1A4F73;
+            --ink: #1A3A52;
+            --muted: #5B7388;
+            --white: #FFFFFF;
+            --line: rgba(59, 157, 217, 0.22);
+            --shadow: 0 10px 30px rgba(59, 157, 217, 0.10);
+            --radius: 18px;
+            --font-ui: "Pretendard", "Noto Sans KR", sans-serif;
+            --font-display: "Outfit", "Pretendard", sans-serif;
+        }
 
+        /* 사이드바·메뉴 숨김 */
+        [data-testid="stSidebar"],
+        [data-testid="stSidebarCollapsedControl"] { display: none !important; }
+        #MainMenu, footer, header { visibility: hidden; }
+
+        html, body, [class*="css"] {
+            font-family: var(--font-ui) !important;
+            color: var(--ink);
+        }
+
+        .stApp {
+            background:
+                radial-gradient(1200px 500px at 10% -10%, #FFFFFF 0%, transparent 55%),
+                radial-gradient(900px 420px at 100% 0%, #D7EEFB 0%, transparent 50%),
+                linear-gradient(180deg, #F7FCFF 0%, #EAF5FC 48%, #F5FBFF 100%);
+        }
+
+        .block-container {
+            max-width: 760px !important;
+            padding-top: 1.6rem !important;
+            padding-bottom: 3rem !important;
+        }
+
+        /* 브랜드 헤더 */
+        .hero-banner {
+            background: linear-gradient(135deg, rgba(255,255,255,0.92) 0%, rgba(231,244,252,0.95) 100%);
+            border: 1px solid var(--line);
+            border-radius: 24px;
+            padding: 1.35rem 1.4rem 1.2rem;
+            margin-bottom: 1.15rem;
+            box-shadow: var(--shadow);
+            position: relative;
+            overflow: hidden;
+        }
+        .hero-banner::before {
+            content: "";
+            position: absolute;
+            inset: auto -20% -60% auto;
+            width: 220px;
+            height: 220px;
+            background: radial-gradient(circle, rgba(159,207,239,0.55) 0%, transparent 70%);
+            pointer-events: none;
+        }
+        .brand-kicker {
+            font-family: var(--font-display);
+            font-size: 0.78rem;
+            font-weight: 600;
+            letter-spacing: 0.04em;
+            color: var(--sky-600);
+            margin: 0 0 0.35rem;
+        }
         .main-title {
-            font-size: 1.55rem;
+            font-family: var(--font-display);
+            font-size: clamp(1.55rem, 3vw, 1.9rem);
             font-weight: 700;
-            color: #0F766E;
-            margin-bottom: 0.2rem;
+            color: var(--sky-800);
+            margin: 0 0 0.35rem;
+            letter-spacing: -0.02em;
+            line-height: 1.25;
         }
         .sub-caption {
-            color: #64748B;
+            color: var(--muted);
             font-size: 0.92rem;
-            margin-bottom: 1rem;
+            margin: 0;
+            line-height: 1.55;
         }
+
+        .section-label {
+            display: inline-block;
+            margin: 0.85rem 0 0.45rem;
+            padding: 0.28rem 0.75rem;
+            border-radius: 10px;
+            background: var(--white);
+            border: 1px solid var(--line);
+            color: var(--sky-800);
+            font-size: 0.78rem;
+            font-weight: 700;
+            letter-spacing: 0.02em;
+        }
+        .hint-text {
+            color: var(--muted);
+            font-size: 0.84rem;
+            margin: 0.35rem 0 0.7rem;
+        }
+
         .guide-box {
-            background: linear-gradient(135deg, #F0FDFA 0%, #F8FAFC 100%);
-            border-left: 4px solid #0F766E;
-            padding: 0.85rem 1rem;
-            border-radius: 0.5rem;
+            background: linear-gradient(135deg, #F5FBFF 0%, #FFFFFF 100%);
+            border: 1px solid var(--line);
+            border-left: 4px solid var(--sky-500);
+            padding: 0.9rem 1rem;
+            border-radius: 12px;
             font-size: 0.86rem;
-            color: #334155;
-            margin-bottom: 0.75rem;
+            color: var(--ink);
+            margin-bottom: 0.85rem;
+            line-height: 1.55;
         }
-        .team-card {
-            background: #F8FAFC;
-            border: 1px solid #E2E8F0;
-            border-radius: 0.75rem;
-            padding: 0.75rem 1rem;
-            margin-bottom: 0.5rem;
+
+        .member-name {
+            margin: 0.35rem 0 0.45rem;
+            color: var(--sky-800);
+            font-weight: 700;
+            font-size: 0.95rem;
         }
+
+        .sheet-link a {
+            color: var(--sky-600) !important;
+            font-weight: 600;
+            text-decoration: none;
+        }
+        .sheet-link a:hover { color: var(--sky-800) !important; text-decoration: underline; }
+
+        /* 폼 카드 */
         div[data-testid="stForm"] {
-            background: #FDFCF9;
-            border: 1px solid #E2E8F0;
-            border-radius: 1rem;
-            padding: 1rem 1.1rem 0.4rem;
+            background: rgba(255, 255, 255, 0.88);
+            border: 1px solid var(--line);
+            border-radius: var(--radius);
+            padding: 1.15rem 1.2rem 0.55rem;
+            box-shadow: var(--shadow);
+            backdrop-filter: blur(8px);
+        }
+
+        div[data-testid="stForm"] h3 {
+            color: var(--sky-800) !important;
+            font-family: var(--font-display) !important;
+            font-size: 1.05rem !important;
+            font-weight: 700 !important;
+            margin-top: 0.35rem !important;
+        }
+
+        /* 입력 위젯 */
+        .stTextInput input, .stTextArea textarea, .stSelectbox [data-baseweb="select"] > div {
+            border-radius: 12px !important;
+            border-color: var(--sky-200) !important;
+            background: var(--white) !important;
+        }
+        .stTextInput input:focus, .stTextArea textarea:focus {
+            border-color: var(--sky-500) !important;
+            box-shadow: 0 0 0 3px rgba(59, 157, 217, 0.18) !important;
+        }
+
+        label, .stSelectbox label, .stTextInput label, .stTextArea label,
+        .stMultiSelect label, .stRadio label {
+            color: var(--ink) !important;
+            font-weight: 600 !important;
+            font-size: 0.9rem !important;
+        }
+
+        /* 라디오(활동일/기록유형) */
+        div[role="radiogroup"] {
+            gap: 0.45rem !important;
+            flex-wrap: wrap !important;
+        }
+        div[role="radiogroup"] label {
+            background: var(--white) !important;
+            border: 1px solid var(--line) !important;
+            border-radius: 12px !important;
+            padding: 0.45rem 0.8rem !important;
+            transition: background 0.15s ease, border-color 0.15s ease;
+        }
+        div[role="radiogroup"] label:hover {
+            border-color: var(--sky-300) !important;
+            background: var(--sky-50) !important;
+        }
+
+        /* 버튼 */
+        .stFormSubmitButton button,
+        button[kind="primary"] {
+            background: linear-gradient(135deg, #4AADE0 0%, #2B86C0 100%) !important;
+            color: white !important;
+            border: none !important;
+            border-radius: 14px !important;
+            font-weight: 700 !important;
+            letter-spacing: 0.01em;
+            box-shadow: 0 8px 18px rgba(43, 134, 192, 0.28) !important;
+            min-height: 2.85rem;
+        }
+        .stFormSubmitButton button:hover,
+        button[kind="primary"]:hover {
+            filter: brightness(1.04);
+            box-shadow: 0 10px 22px rgba(43, 134, 192, 0.34) !important;
+        }
+
+        /* 알림 */
+        div[data-testid="stAlert"] {
+            border-radius: 14px !important;
+            border: 1px solid var(--line) !important;
+        }
+
+        hr {
+            border: none !important;
+            border-top: 1px dashed var(--sky-200) !important;
+            margin: 0.7rem 0 1rem !important;
+        }
+
+        /* 모바일 */
+        @media (max-width: 640px) {
+            .block-container { padding-left: 1rem !important; padding-right: 1rem !important; }
+            .hero-banner { padding: 1.1rem 1rem; border-radius: 18px; }
+            .main-title { font-size: 1.45rem; }
         }
         </style>
         """,
@@ -578,7 +764,11 @@ def _show_last_save_banner() -> None:
         st.caption(banner["caption"])
     sheet_url = banner.get("sheet_url")
     if sheet_url:
-        st.markdown(f"📂 **저장된 시트 열기:** [{sheet_url}]({sheet_url})")
+        st.markdown(
+            f'<p class="sheet-link"><strong>저장된 시트 열기</strong> · '
+            f'<a href="{sheet_url}" target="_blank" rel="noopener">{sheet_url}</a></p>',
+            unsafe_allow_html=True,
+        )
     preview_rows = banner.get("preview_rows") or []
     if preview_rows:
         with st.expander("저장된 내용 미리보기", expanded=False):
@@ -590,13 +780,13 @@ def _show_last_save_banner() -> None:
 def render_observation_form() -> None:
     """선생님용 관찰 기록 입력 (유일한 화면)."""
     st.markdown(
-        '<div class="main-title">진로 세특 관찰 기록</div>',
-        unsafe_allow_html=True,
-    )
-    st.markdown(
-        '<p class="sub-caption">'
-        "제6회 창의융합 AI·SW 캠프 · 날짜별 활동 기록 · 저장 시 Google Sheets에 자동 취합"
-        "</p>",
+        """
+        <div class="hero-banner">
+            <p class="brand-kicker">제6회 창의융합 AI·SW 캠프</p>
+            <h1 class="main-title">진로 세특 관찰 기록</h1>
+            <p class="sub-caption">날짜별 활동 기록 · 저장 시 Google Sheets에 자동 취합됩니다</p>
+        </div>
+        """,
         unsafe_allow_html=True,
     )
 
@@ -604,7 +794,7 @@ def render_observation_form() -> None:
     _show_last_save_banner()
 
     # ---- 활동일 (날짜 탭) ----
-    st.markdown("**활동일**")
+    st.markdown('<div class="section-label">활동일</div>', unsafe_allow_html=True)
     activity_date = st.radio(
         "활동일",
         options=CAMP_DATES,
@@ -614,10 +804,12 @@ def render_observation_form() -> None:
     )
 
     # ---- 기록 유형 / 대상 선택 (폼 밖: 선택에 따라 입력칸이 바뀜) ----
+    st.markdown('<div class="section-label">기록 유형</div>', unsafe_allow_html=True)
     record_mode = st.radio(
         "기록 유형",
         options=["개별 학생", "팀 전체"],
         horizontal=True,
+        label_visibility="collapsed",
         help="학생을 잘 모를 때는 '팀 전체'로 남기고, 팀원별 역할·기여를 적어 주세요.",
     )
 
@@ -625,6 +817,7 @@ def render_observation_form() -> None:
     single_student: dict[str, Any] | None = None
     labels = [student_label(s) for s in STUDENTS]
 
+    st.markdown('<div class="section-label">대상</div>', unsafe_allow_html=True)
     if record_mode == "개별 학생":
         choice = st.selectbox("대상 학생 *", options=labels)
         single_student = next(s for s in STUDENTS if student_label(s) == choice)
@@ -638,7 +831,10 @@ def render_observation_form() -> None:
         if not selected_students:
             st.info("팀원을 한 명 이상 선택하면, 아래에서 역할·기여를 작성할 수 있습니다.")
 
-    st.caption("필수 항목(*)이 비어 있어도 작성 중인 내용은 지워지지 않습니다.")
+    st.markdown(
+        '<p class="hint-text">필수 항목(*)이 비어 있어도 작성 중인 내용은 지워지지 않습니다.</p>',
+        unsafe_allow_html=True,
+    )
 
     # clear_on_submit=False: 유효성 검사 실패 시 입력 유지
     # 저장 성공 시에만 form nonce를 올려 폼을 비웁니다.
@@ -715,7 +911,10 @@ def render_observation_form() -> None:
             else:
                 for s in selected_students:
                     key = student_key(s)
-                    st.markdown(f"**{student_label(s)}**")
+                    st.markdown(
+                        f'<p class="member-name">{student_label(s)}</p>',
+                        unsafe_allow_html=True,
+                    )
                     r1, r2 = st.columns(2)
                     with r1:
                         role = st.text_input(
