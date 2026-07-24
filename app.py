@@ -283,20 +283,35 @@ def ensure_header_row(worksheet) -> None:
 
 def _post_apps_script(url: str, payload: dict[str, Any]) -> Any:
     """
-    Google Apps Script 웹 앱은 POST 후 리다이렉트하는 경우가 많아
-    302를 따라가며 같은 body로 다시 POST 합니다.
+    Google Apps Script 웹 앱 호출.
+
+    주의: /exec 에 POST 하면 doPost가 실행된 뒤 302로 결과 URL을 안내합니다.
+    그 Location에 다시 POST 하면 405가 나므로, 결과는 GET으로 받아야 합니다.
     """
     import requests
 
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    headers = {"Content-Type": "text/plain;charset=utf-8"}
+
     session = requests.Session()
-    resp = session.post(url, json=payload, timeout=45, allow_redirects=False)
-    for _ in range(6):
+    # 1) 데이터 전송 (리다이렉트 자동 추적 끄기)
+    resp = session.post(url, data=body, headers=headers, timeout=45, allow_redirects=False)
+
+    # 2) 302/303 등 → 결과 본문은 GET으로 수신
+    for _ in range(8):
         if resp.status_code not in (301, 302, 303, 307, 308):
             break
         next_url = resp.headers.get("Location")
         if not next_url:
             break
-        resp = session.post(next_url, json=payload, timeout=45, allow_redirects=False)
+        resp = session.get(next_url, timeout=45, allow_redirects=False)
+
+    # 남아 있는 리다이렉트가 있으면 마지막으로 한 번 따라감
+    if resp.status_code in (301, 302, 303, 307, 308):
+        next_url = resp.headers.get("Location")
+        if next_url:
+            resp = session.get(next_url, timeout=45, allow_redirects=True)
+
     return resp
 
 
@@ -310,10 +325,22 @@ def append_via_webhook(rows: list[list[Any]]) -> tuple[bool, str]:
     try:
         resp = _post_apps_script(url, payload)
         text = (resp.text or "").strip()
+
+        # HTML이 오면 배포/권한 문제일 가능성이 큼
+        if text.lstrip().lower().startswith("<!doctype") or text.lstrip().lower().startswith(
+            "<html"
+        ):
+            return (
+                False,
+                "Google이 HTML 오류 페이지를 반환했습니다. "
+                "Apps Script에서 '배포 → 새 배포 → 웹 앱'으로 다시 배포하고, "
+                "액세스 권한을 '모든 사용자'로 설정한 뒤 URL이 /exec 로 끝나는지 확인해 주세요. "
+                f"(HTTP {resp.status_code})",
+            )
+
         if resp.status_code >= 400:
             return False, f"웹훅 응답 오류 ({resp.status_code}): {text[:200]}"
 
-        # JSON 응답이면 ok 확인 (HTML이 오면 배포/권한 문제일 수 있음)
         try:
             data = resp.json()
             if data.get("ok") is False:
@@ -321,12 +348,13 @@ def append_via_webhook(rows: list[list[Any]]) -> tuple[bool, str]:
             count = data.get("count", len(rows))
             return True, f"Google Sheets에 {count}건이 저장되었습니다."
         except Exception:
-            if "ok" in text.lower() or resp.status_code in (200, 201):
+            if '"ok"' in text or "ok" in text.lower() or resp.status_code in (200, 201):
                 return True, f"Google Sheets에 {len(rows)}건이 저장되었습니다."
             return (
                 False,
                 "웹훅 응답을 해석하지 못했습니다. Apps Script 배포 권한"
-                "(모든 사용자)과 URL을 다시 확인해 주세요.",
+                "(모든 사용자)과 URL을 다시 확인해 주세요. "
+                f"응답 일부: {text[:120]}",
             )
     except Exception as exc:
         return False, f"웹훅 전송 오류: {exc}"
