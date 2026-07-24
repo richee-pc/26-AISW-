@@ -49,6 +49,13 @@ CAMP_DATES = [
     "7/28(화)",
 ]
 
+# Google Apps Script 웹 앱 URL (본인 시트 연동)
+# secrets.toml 에 google_sheets_webhook_url 이 있으면 그쪽이 우선합니다.
+DEFAULT_SHEETS_WEBHOOK_URL = (
+    "https://script.google.com/macros/s/"
+    "AKfycbw9RL2nIXc3JmAqeLGvb8Ta9-lEzwRqxPc8-pQTSep0KlI_Z1i7WaT1WhUY9-UOz2s/exec"
+)
+
 # Google Sheets 헤더 (첫 행). 시트에 없으면 자동 추가 + 서식 적용
 SHEET_HEADERS = [
     "기록시각",
@@ -121,7 +128,7 @@ STUDENTS: list[dict[str, Any]] = [
 # Google Sheets 연동
 # ---------------------------------------------------------------------------
 def _get_webhook_url() -> str | None:
-    """초간단 연동: Apps Script 웹 앱 URL (한 줄만 설정하면 됨)."""
+    """Apps Script 웹 앱 URL. secrets → 기본값 순으로 사용합니다."""
     try:
         url = st.secrets.get("google_sheets_webhook_url") or st.secrets.get(
             "GOOGLE_SHEETS_WEBHOOK_URL"
@@ -130,6 +137,9 @@ def _get_webhook_url() -> str | None:
             return str(url).strip()
     except Exception:
         pass
+
+    if DEFAULT_SHEETS_WEBHOOK_URL.strip():
+        return DEFAULT_SHEETS_WEBHOOK_URL.strip()
     return None
 
 
