@@ -558,6 +558,35 @@ def build_row(
     ]
 
 
+def _clear_member_widget_keys(students: list[dict[str, Any]]) -> None:
+    """팀원별 역할/기여 입력(key 있는 위젯)을 session_state에서 지웁니다."""
+    for s in students:
+        base = student_key(s)
+        for prefix in ("role_", "contrib_", "act_"):
+            key = f"{prefix}{base}"
+            if key in st.session_state:
+                del st.session_state[key]
+
+
+def _show_last_save_banner() -> None:
+    """저장 성공 후 rerun 했을 때, 성공 메시지를 한 번 보여 줍니다."""
+    banner = st.session_state.pop("last_save_banner", None)
+    if not banner:
+        return
+    st.success(banner.get("success", "저장 완료!"))
+    if banner.get("caption"):
+        st.caption(banner["caption"])
+    sheet_url = banner.get("sheet_url")
+    if sheet_url:
+        st.markdown(f"📂 **저장된 시트 열기:** [{sheet_url}]({sheet_url})")
+    preview_rows = banner.get("preview_rows") or []
+    if preview_rows:
+        with st.expander("저장된 내용 미리보기", expanded=False):
+            for row in preview_rows:
+                st.json(dict(zip(SHEET_HEADERS, row)))
+    st.balloons()
+
+
 def render_observation_form() -> None:
     """선생님용 관찰 기록 입력 (유일한 화면)."""
     st.markdown(
@@ -570,6 +599,9 @@ def render_observation_form() -> None:
         "</p>",
         unsafe_allow_html=True,
     )
+
+    # 직전 저장 성공 안내 (폼 초기화 후에도 메시지 유지)
+    _show_last_save_banner()
 
     # ---- 활동일 (날짜 탭) ----
     st.markdown("**활동일**")
@@ -606,7 +638,12 @@ def render_observation_form() -> None:
         if not selected_students:
             st.info("팀원을 한 명 이상 선택하면, 아래에서 역할·기여를 작성할 수 있습니다.")
 
-    with st.form("observation_form", clear_on_submit=True):
+    st.caption("필수 항목(*)이 비어 있어도 작성 중인 내용은 지워지지 않습니다.")
+
+    # clear_on_submit=False: 유효성 검사 실패 시 입력 유지
+    # 저장 성공 시에만 form nonce를 올려 폼을 비웁니다.
+    form_nonce = st.session_state.get("obs_form_nonce", 0)
+    with st.form(f"observation_form_{form_nonce}", clear_on_submit=False):
         st.subheader("1. 선생님")
         teacher = st.selectbox(
             "성함 *",
@@ -759,30 +796,32 @@ def render_observation_form() -> None:
     if not submitted:
         return
 
-    # ---- 유효성 검사 ----
+    keep_hint = " 작성하신 내용은 그대로 유지됩니다. 필수 항목만 보완한 뒤 다시 저장해 주세요."
+
+    # ---- 유효성 검사 (실패해도 폼 내용 유지) ----
     if not activity_date:
-        st.error("활동일(날짜)을 선택해 주세요.")
+        st.error("활동일(날짜)을 선택해 주세요." + keep_hint)
         return
     if teacher == "(선택)":
-        st.error("선생님 성함을 선택해 주세요.")
+        st.error("선생님 성함을 선택해 주세요." + keep_hint)
         return
     if not activity_topic.strip():
-        st.error("주요 활동 내용 및 주제를 입력해 주세요.")
+        st.error("주요 활동 내용 및 주제를 입력해 주세요." + keep_hint)
         return
 
     if record_mode == "개별 학생":
         if single_student is None:
-            st.error("대상 학생을 선택해 주세요.")
+            st.error("대상 학생을 선택해 주세요." + keep_hint)
             return
         if len(observation.strip()) < 5:
-            st.error("관찰 사실은 5자 이상 작성해 주세요.")
+            st.error("관찰 사실은 5자 이상 작성해 주세요." + keep_hint)
             return
     else:
         if not selected_students:
-            st.error("팀원을 한 명 이상 선택해 주세요.")
+            st.error("팀원을 한 명 이상 선택해 주세요." + keep_hint)
             return
         if len(observation.strip()) < 5:
-            st.error("팀 전체 관찰·활동 요약을 5자 이상 작성해 주세요.")
+            st.error("팀 전체 관찰·활동 요약을 5자 이상 작성해 주세요." + keep_hint)
             return
 
     now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -842,40 +881,38 @@ def render_observation_form() -> None:
 
     if ok:
         if record_mode == "개별 학생" and single_student:
-            st.success(
+            success_msg = (
                 f"저장 완료! [{activity_date}] {teacher} 선생님 · "
                 f"{single_student['name']} 학생 기록이 Google Sheets에 담겼습니다."
             )
+            students_to_clear = [single_student]
         else:
             names = ", ".join(s["name"] for s in selected_students)
-            st.success(
+            success_msg = (
                 f"저장 완료! [{activity_date}] {teacher} 선생님 · 팀 기록 {len(rows)}건 "
                 f"({names})이 Google Sheets에 담겼습니다."
             )
-        st.caption(message)
-        if sheet_url:
-            st.markdown(f"📂 **저장된 시트 열기:** [{sheet_url}]({sheet_url})")
-        else:
-            st.info(
-                "데이터는 Apps Script를 붙여넣었던 **그 스프레드시트** 하단의 "
-                "**「관찰기록」** 탭에 있습니다. "
-                "시트 링크를 앱에 바로 표시하려면 "
-                "`google_apps_script/Code.gs`를 다시 붙여넣고 "
-                "**배포 → 새 배포**(웹 앱)를 한 번 더 해 주세요."
-            )
-        st.balloons()
-        with st.expander("저장된 내용 미리보기", expanded=False):
-            for row in rows:
-                st.json(dict(zip(SHEET_HEADERS, row)))
-    else:
-        st.error(message)
-        st.info(
-            "시트에 저장되지 않았습니다. 아래 내용을 복사해 두셨다가 "
-            "연동이 복구되면 다시 저장해 주세요."
-        )
-        with st.expander("입력 내용 백업 (복사)", expanded=True):
-            for row in rows:
-                st.json(dict(zip(SHEET_HEADERS, row)))
+            students_to_clear = list(selected_students)
+
+        # 성공 메시지는 rerun 후에도 보이도록 저장하고, 폼만 비웁니다.
+        st.session_state["last_save_banner"] = {
+            "success": success_msg,
+            "caption": message,
+            "sheet_url": sheet_url,
+            "preview_rows": rows,
+        }
+        _clear_member_widget_keys(students_to_clear)
+        st.session_state["obs_form_nonce"] = st.session_state.get("obs_form_nonce", 0) + 1
+        st.rerun()
+
+    st.error(message)
+    st.info(
+        "시트에 저장되지 않았습니다. 작성 내용은 화면에 그대로 남아 있습니다. "
+        "아래 백업을 복사해 두셨다가 연동 복구 후 다시 저장해 주세요."
+    )
+    with st.expander("입력 내용 백업 (복사)", expanded=True):
+        for row in rows:
+            st.json(dict(zip(SHEET_HEADERS, row)))
 
 
 def main() -> None:
