@@ -838,7 +838,7 @@ def render_observation_form() -> None:
             )
 
     with st.spinner("Google Sheets에 저장하는 중..."):
-        ok, message = append_records_to_sheet(rows)
+        ok, message, sheet_url = append_records_to_sheet(rows)
 
     if ok:
         if record_mode == "개별 학생" and single_student:
@@ -851,6 +851,17 @@ def render_observation_form() -> None:
             st.success(
                 f"저장 완료! [{activity_date}] {teacher} 선생님 · 팀 기록 {len(rows)}건 "
                 f"({names})이 Google Sheets에 담겼습니다."
+            )
+        st.caption(message)
+        if sheet_url:
+            st.markdown(f"📂 **저장된 시트 열기:** [{sheet_url}]({sheet_url})")
+        else:
+            st.info(
+                "데이터는 Apps Script를 붙여넣었던 **그 스프레드시트** 하단의 "
+                "**「관찰기록」** 탭에 있습니다. "
+                "시트 링크를 앱에 바로 표시하려면 "
+                "`google_apps_script/Code.gs`를 다시 붙여넣고 "
+                "**배포 → 새 배포**(웹 앱)를 한 번 더 해 주세요."
             )
         st.balloons()
         with st.expander("저장된 내용 미리보기", expanded=False):
