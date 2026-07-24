@@ -356,13 +356,13 @@ def append_via_webhook(rows: list[list[Any]]) -> tuple[bool, str, str | None]:
             tab = data.get("sheetName") or "관찰기록"
             if sheet_url:
                 msg = (
-                    f"Google Sheets에 {count}건 저장됨 "
+                    f"Google Sheets에 {count}건 저장·학생별 정렬됨 "
                     f"({sheet_name} / {tab} 탭)"
                 )
             else:
                 msg = (
                     f"Google Sheets에 {count}건이 저장되었습니다. "
-                    f"(시트 하단의 '{tab}' 탭을 확인해 주세요)"
+                    f"(시트 하단의 '{tab}' 탭 · 학생별 정렬)"
                 )
             return True, msg, sheet_url
         except Exception:

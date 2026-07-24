@@ -1,18 +1,10 @@
 /**
  * 캠프 세특 관찰 기록 → Google Sheets 수신기 (초간단 연동)
  *
- * 사용 방법 (3분)
- * 1) 본인 Google 계정으로 새 스프레드시트를 만듭니다.
- * 2) 메뉴: 확장 프로그램 → Apps Script
- * 3) 기본 코드를 모두 지우고, 이 파일 내용을 붙여넣은 뒤 저장(💾)합니다.
- * 4) 배포 → 새 배포 → 유형: 웹 앱
- *    - 실행 계정: 나
- *    - 액세스 권한: 모든 사용자
- *    → 배포 후 나오는 웹 앱 URL을 복사합니다.
- * 5) 앱에 웹훅 URL이 이미 들어 있거나, secrets.toml 에 넣습니다.
- * 6) 저장하면 이 스프레드시트의 "관찰기록" 탭에 행이 쌓입니다.
+ * 저장 시 학생별(학년→반→번호→이름)로 자동 정렬됩니다.
+ * 같은 학생 안에서는 활동일 → 기록시각 순입니다.
  *
- * ※ 코드를 수정한 뒤에는 반드시 "배포 → 새 배포"(또는 기존 배포 수정)를 다시 해 주세요.
+ * ※ 코드를 수정한 뒤에는 반드시 "배포 → 새 배포"(또는 기존 배포 관리에서 수정)를 다시 해 주세요.
  */
 
 var SHEET_NAME = "관찰기록";
@@ -40,6 +32,16 @@ var HEADERS = [
   "기타의견",
 ];
 
+// 열 번호 (1부터 시작)
+var COL = {
+  TIME: 1,
+  DATE: 2,
+  GRADE: 6,
+  CLASS: 7,
+  NUM: 8,
+  NAME: 9,
+};
+
 function _sheetInfo_(ss, sheet) {
   return {
     spreadsheetName: ss.getName(),
@@ -47,6 +49,47 @@ function _sheetInfo_(ss, sheet) {
     sheetName: sheet.getName(),
     sheetUrl: ss.getUrl() + "#gid=" + sheet.getSheetId(),
   };
+}
+
+/** 학년 → 반 → 번호 → 이름 → 활동일 → 기록시각 순으로 정렬 */
+function _sortByStudent_(sheet) {
+  var lastRow = sheet.getLastRow();
+  var lastCol = Math.max(sheet.getLastColumn(), HEADERS.length);
+  if (lastRow <= 1) return;
+
+  sheet.getRange(2, 1, lastRow, lastCol).sort([
+    { column: COL.GRADE, ascending: true },
+    { column: COL.CLASS, ascending: true },
+    { column: COL.NUM, ascending: true },
+    { column: COL.NAME, ascending: true },
+    { column: COL.DATE, ascending: true },
+    { column: COL.TIME, ascending: true },
+  ]);
+}
+
+/** 필터가 없으면 켜 두어 학생 이름으로 걸러보기 쉽게 */
+function _ensureFilter_(sheet) {
+  var lastRow = sheet.getLastRow();
+  var lastCol = Math.max(sheet.getLastColumn(), HEADERS.length);
+  if (lastRow < 1) return;
+
+  var existing = sheet.getFilter();
+  if (existing) {
+    existing.remove();
+  }
+  sheet.getRange(1, 1, lastRow, lastCol).createFilter();
+}
+
+function _ensureHeader_(sheet, headers) {
+  if (sheet.getLastRow() === 0) {
+    sheet.appendRow(headers);
+    var headerRange = sheet.getRange(1, 1, 1, headers.length);
+    headerRange.setBackground("#0F766E");
+    headerRange.setFontColor("#FFFFFF");
+    headerRange.setFontWeight("bold");
+    headerRange.setHorizontalAlignment("center");
+    sheet.setFrozenRows(1);
+  }
 }
 
 function doPost(e) {
@@ -61,26 +104,22 @@ function doPost(e) {
     var headers = body.headers && body.headers.length ? body.headers : HEADERS;
     var rows = body.rows || [];
 
-    // 첫 저장이면 헤더 + 간단한 서식
-    if (sheet.getLastRow() === 0) {
-      sheet.appendRow(headers);
-      var headerRange = sheet.getRange(1, 1, 1, headers.length);
-      headerRange.setBackground("#0F766E");
-      headerRange.setFontColor("#FFFFFF");
-      headerRange.setFontWeight("bold");
-      headerRange.setHorizontalAlignment("center");
-      sheet.setFrozenRows(1);
-    }
+    _ensureHeader_(sheet, headers);
 
     for (var i = 0; i < rows.length; i++) {
       sheet.appendRow(rows[i]);
     }
+
+    // 학생별로 모이도록 전체 재정렬
+    _sortByStudent_(sheet);
+    _ensureFilter_(sheet);
 
     var info = _sheetInfo_(ss, sheet);
     return ContentService.createTextOutput(
       JSON.stringify({
         ok: true,
         count: rows.length,
+        sortedBy: "학생(학년-반-번호-이름)",
         spreadsheetName: info.spreadsheetName,
         spreadsheetUrl: info.spreadsheetUrl,
         sheetName: info.sheetName,
@@ -95,7 +134,8 @@ function doPost(e) {
 }
 
 /**
- * 브라우저에서 웹훅 URL을 열면, 데이터가 쌓이는 시트 주소를 보여 줍니다.
+ * 브라우저에서 웹훅 URL을 열면 시트 주소를 보여 줍니다.
+ * 이미 쌓인 데이터도 학생별로 한 번 정렬합니다.
  */
 function doGet() {
   try {
@@ -103,11 +143,15 @@ function doGet() {
     var sheet = ss.getSheetByName(SHEET_NAME);
     if (!sheet) {
       sheet = ss.insertSheet(SHEET_NAME);
-      sheet.appendRow(HEADERS);
+      _ensureHeader_(sheet, HEADERS);
     }
+
+    _sortByStudent_(sheet);
+    _ensureFilter_(sheet);
+
     var info = _sheetInfo_(ss, sheet);
     var text =
-      "캠프 관찰기록 수신 준비됨 ✅\n\n" +
+      "캠프 관찰기록 수신 준비됨 ✅ (학생별 정렬 적용)\n\n" +
       "스프레드시트: " +
       info.spreadsheetName +
       "\n" +
